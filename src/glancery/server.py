@@ -64,7 +64,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.valid_host():
             return self.reply(403)
-        if self.path == "/":
+        if self.path in ("/", "/?mode=compact"):
             html = (ASSETS / "index.html").read_bytes()
             return self.reply(200, html.replace(b"__TOKEN__", self.server.token.encode()), "text/html")
         if self.path in ("/assets/app.css", "/assets/app.js"):

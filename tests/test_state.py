@@ -15,6 +15,62 @@ def run(ts, rid, kind="run_start", **extra):
 
 
 class Fold(LocalCase):
+    def test_single_antigravity_observation_goes_stale(self):
+        start = event(10, "session_start", source="antigravity")
+        self.assertEqual(state.fold_events([start], 610)[0]["status"], "running")
+        card, = state.fold_events([start], 1000)
+        self.assertEqual(card["status"], "unknown")
+        self.assertEqual(card["last_seen_s"], 990)
+        self.assertEqual(card["elapsed_s"], 0)
+        self.assertEqual(state.fold_events([start], 9)[0]["last_seen_s"], 0)
+
+    def test_active_child_update_advances_parent_clock(self):
+        events = [event(10, "turn_start"), run(15, "a", parent_session_id="s"),
+                  run(930, "a", "run_update")]
+        card, = state.fold_events(events, 1000)
+        self.assertEqual(card["status"], "running")
+        self.assertEqual(card["last_activity_at"], store.iso(930))
+        self.assertEqual(card["last_seen_s"], 70)
+        self.assertEqual(card["elapsed_s"], 990)
+
+    def test_live_grandchild_keeps_parent_active(self):
+        events = [event(1, "turn_start"), run(10, "a", parent_session_id="s"),
+                  run(20, "a", "run_end"),
+                  run(50, "b", parent_run_id="a", pid=42, process_started_at=45)]
+        with patch.object(state.proc, "is_process_alive", return_value=True) as alive:
+            card, = state.fold_events(events, 1000)
+            alive.assert_called_once_with(42, 45)
+        child, = card["children"]
+        for item in (card, child, child["children"][0]):
+            self.assertEqual(item["status"], "running")
+            self.assertEqual(item["last_seen_s"], 950)
+            self.assertEqual(item["last_activity_at"], store.iso(50))
+        self.assertEqual(card["updated_at"], store.iso(1))
+        self.assertEqual(card["elapsed_s"], 999)
+        with patch.object(state.proc, "is_process_alive", return_value=False):
+            card, = state.fold_events(events, 1000)
+        self.assertEqual(card["status"], "unknown")
+        self.assertEqual(card["elapsed_s"], 49)
+
+    def test_child_completion_extends_last_activity(self):
+        events = [event(1, "turn_start"), run(2, "a", parent_session_id="s"),
+                  run(700, "a", "run_end")]
+        self.assertEqual(state.fold_events(events, 800)[0]["status"], "running")
+        card, = state.fold_events(events, 1400)
+        self.assertEqual(card["status"], "unknown")
+        self.assertEqual(card["elapsed_s"], 699)
+        self.assertEqual(card["last_seen_s"], 700)
+
+    def test_nested_approval_takes_priority_over_running_sibling(self):
+        events = [event(1, "session_start"), run(2, "a", parent_session_id="s"),
+                  run(3, "b", parent_run_id="a"), run(4, "b", "waiting_approval"),
+                  run(999, "c", parent_session_id="s")]
+        card, = state.fold_events(events, 1000)
+        self.assertEqual(card["status"], "waiting_approval")
+        self.assertTrue(card["waiting_unconfirmed"])
+        self.assertEqual(card["last_seen_s"], 1)
+        self.assertEqual(card["elapsed_s"], 999)
+
     def test_late_and_duplicate(self):
         for kind, status in [("turn_end", "idle"), ("turn_failed", "failed"), ("turn_interrupted", "cancelled")]:
             late = event(3, "turn_start", turn_id="t")

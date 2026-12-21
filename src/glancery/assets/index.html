@@ -9,20 +9,21 @@
   <script defer src="/assets/app.js"></script>
 </head>
 <body>
-  <header><div class="frame bar">
-    <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true">
-      <rect width="32" height="32" rx="9" fill="#137e67"/>
-      <path d="M7 17h5l3-9 4 16 3-10 2 3h2" fill="none" stroke="white" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
-    </svg>
-    <h1>Glancery</h1>
-    <span id="connection" role="status">Connecting</span>
-    <button id="theme" aria-label="Toggle color theme" title="Toggle color theme">◐</button>
-  </div></header>
+  <header>
+    <div class="frame">
+      <div class="bar masthead">
+        <h1 class="bar"><span id="mark"></span>Glancery</h1>
+        <span id="connection" role="status">Connecting</span>
+        <button id="mode" class="control push"></button>
+        <button id="theme" class="control"></button>
+      </div>
+    </div>
+  </header>
   <main class="frame">
     <section aria-labelledby="usage">
       <div class="bar heading">
         <h2 id="usage">Quota remaining</h2>
-        <button id="refresh">↻ &nbsp; Refresh Quota</button>
+        <button id="refresh" class="control push" disabled><span>Refresh Quota</span></button>
       </div>
       <div id="quota"></div>
       <p id="notice" role="status"></p>
@@ -34,12 +35,14 @@
       </div>
       <div class="bar controls">
         <nav aria-label="Activity filters">
-          <button aria-pressed="true">All</button>
-          <button aria-pressed="false">Waiting</button>
-          <button aria-pressed="false">Running</button>
-          <button aria-pressed="false">Recent</button>
+          <button data-filter="All" aria-pressed="true">All</button>
+          <button data-filter="Waiting" aria-pressed="false">Waiting<span id="waiting"></span></button>
+          <button data-filter="Running" aria-pressed="false">Running<span id="running"></span></button>
+          <button data-filter="Recent" aria-pressed="false">Recent</button>
         </nav>
-        <input type="search" id="filter" placeholder="Filter project, path or model" aria-label="Filter project, path or model">
+        <label class="search push">
+          <input type="search" id="filter" placeholder="Search project, path or model" aria-label="Search project, path or model">
+        </label>
       </div>
       <div id="cards"></div>
     </section>

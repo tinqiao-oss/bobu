@@ -97,7 +97,13 @@ def observe(card, event):
 
 
 def finalize(card, now):
-    updated = seconds(card["updated_at"])
+    # Fold from the leaves so that only live descendants keep an ancestor active.
+    children = card["children"]
+    last_activity = card["updated_at"]
+    for child in children:
+        finalize(child, now)
+        last_activity = max(last_activity, child["last_activity_at"])
+    updated = seconds(last_activity)
     age = now - updated
     status = card["status"]
     if status in {"running", "waiting_approval", "idle"}:
@@ -109,9 +115,16 @@ def finalize(card, now):
             status = "unknown"
         if card["last_kind"] == "session_start" and card.get("source") != "antigravity" and age > 30 and status != "ended":
             status = "idle"
-    card["waiting_unconfirmed"] = status == "waiting_approval" and age > 120
+    # Other workers' activity cannot confirm an old approval prompt.
+    unconfirmed = status == "waiting_approval" and now - seconds(card["updated_at"]) > 120
+    if any(c["status"] == "waiting_approval" for c in children):
+        status = "waiting_approval"
+        unconfirmed |= any(c["waiting_unconfirmed"] for c in children)
+    elif status != "waiting_approval" and any(c["status"] == "running" for c in children):
+        status = "running"
     end = now if status in ("running", "waiting_approval") else updated
-    card.update(status=status, elapsed_s=max(0, int(end - seconds(card["started_at"]))))
+    card.update(status=status, waiting_unconfirmed=unconfirmed, last_activity_at=last_activity,
+                last_seen_s=max(0, int(age)), elapsed_s=max(0, int(end - seconds(card["started_at"]))))
 
 
 def attach(runs, sessions):
@@ -151,7 +164,9 @@ def fold_events(events, now=None):
     sessions, runs, finished = {}, {}, set()
     for event in ordered(events):
         source, kind = event["source"], event["kind"]
-        is_run = kind.startswith("run_")
+        is_run = kind.startswith("run_") or (
+            kind == "waiting_approval" and bool(clean(event.get("run_id")))
+        )
         field = "run_id" if is_run else "session_id"
         identity = clean(event.get(field))
         if not identity:
@@ -167,10 +182,10 @@ def fold_events(events, now=None):
             cards[key] = {field: identity, "source": source, "started_at": event["ts"],
                           "children": [], "timeline": []}
         observe(cards[key], event)
-    for card in [*sessions.values(), *runs.values()]:
-        finalize(card, now)
     roots = attach(runs, sessions)
-    return sorted(roots, key=lambda c: (PRIORITY[c["status"]], -seconds(c["updated_at"])))
+    for card in roots:
+        finalize(card, now)
+    return sorted(roots, key=lambda c: (PRIORITY[c["status"]], -seconds(c["last_activity_at"])))
 
 
 def get_cards(days=2):

@@ -35,7 +35,11 @@ class Routes(LocalCase):
     def test_fixed_routes(self):
         self.assertEqual(self.server.server_address[0], "127.0.0.1")
         self.assertEqual(self.call("/", Host="example.invalid")[0], 403)
-        self.assertIn(self.server.token.encode(), self.call("/")[1])
+        for path in ("/", "/?mode=compact"):
+            status, page = self.call(path)
+            self.assertEqual(status, 200)
+            self.assertIn(self.server.token.encode(), page)
+        self.assertEqual(self.call("/?mode=other")[0], 404)
         for path in ("/assets/app.js", "/assets/app.css"):
             self.assertEqual(self.call(path)[0], 200)
         for path in ("/logs", "/assets/", "/assets/../store.py", "/api/refresh-quota"):
