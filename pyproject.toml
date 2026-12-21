@@ -1,0 +1,21 @@
+[build-system]
+requires = ["hatchling>=1.18"]
+build-backend = "hatchling.build"
+
+[project]
+name = "glancery"
+version = "0.1.0"
+description = "Local task and quota glanceboard for native coding agents"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "Tinqiao Technology", email = "support@tinqiao.com"}]
+dependencies = []
+
+[project.scripts]
+glancery = "glancery.cli:main"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
