@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -15,7 +16,7 @@ from .paths import state_dir
 from .statusline_entry import normalize_buckets, percentage
 from .store import atomic_json, clean, iso, read_json, records
 
-_LOCKS = {name: threading.Lock() for name in ("codex", "antigravity")}
+_LOCKS = {name: threading.Lock() for name in ("claude", "codex", "antigravity")}
 _GATE = threading.Lock()
 
 
@@ -58,6 +59,16 @@ def parse_antigravity(result):
     return {"windows": windows}
 
 
+def parse_claude(text):
+    """The reset time in this text has no year and a named zone, so it is left out."""
+    windows = [{"window": window, "used_percent": float(found[1])}
+               for window, label in (("5h", "Current session"), ("7d", r"Current week \(all models\)"))
+               if (found := re.search(label + r": (\d+(?:\.\d+)?)% used", text))]
+    if not windows:
+        raise ValueError("Missing usage lines")
+    return {"windows": windows}
+
+
 def read_quotas():
     claude = {"five_hour": None, "seven_day": None}
     for data in records(snapshots() / "claude"):
@@ -71,8 +82,15 @@ def read_quotas():
                 claude[name] = {"used_percent": used, "remaining_percent": 100 - used,
                                 "resets_at": iso(item.get("resets_at")), "captured_at": stamp,
                                 "source": "passive_statusline"}
+    manual = read_json(snapshots() / "manual/claude.json") or {}
+    stamp = iso(manual.get("captured_at"))
+    for item in normalize_buckets(manual.get("windows")):
+        name = {"5h": "five_hour", "7d": "seven_day"}.get(item["window"])
+        if name and stamp and (not claude[name] or claude[name]["captured_at"] < stamp):
+            claude[name] = {key: item[key] for key in ("used_percent", "remaining_percent", "resets_at")}
+            claude[name].update(captured_at=stamp, source="manual")
     quotas = {"claude": claude, "codex": None, "antigravity": None}
-    for provider in _LOCKS:
+    for provider in ("codex", "antigravity"):
         manual = read_json(snapshots() / "manual" / f"{provider}.json") or {}
         stamp = iso(manual.get("captured_at"))
         windows = normalize_buckets(manual.get("windows"))
@@ -125,7 +143,7 @@ def reservation():
 
 
 def binary(provider):
-    name = "codex" if provider == "codex" else "agy"
+    name = {"antigravity": "agy"}.get(provider, provider)
     if os.name == "nt":
         # Do not let a project-local executable shadow the CLI on PATH.
         candidates = (Path(folder) / (name + ext) for folder in os.get_exec_path()
@@ -133,15 +151,19 @@ def binary(provider):
         exe = next((str(file) for file in candidates if file.is_file()), None)
     else:
         exe = shutil.which(name)
-    if not exe and name == "agy":
-        for file in ("agy.exe", "agy"):
-            path = Path.home() / ".gemini/bin" / file
+    folder = {"agy": ".gemini/bin", "claude": ".local/bin"}.get(name)
+    if not exe and folder:
+        for file in (name + ".exe", name):
+            path = Path.home() / folder / file
             if path.is_file():
                 exe = str(path)
                 break
     if not exe:
         raise FileNotFoundError(name)
-    args = [exe, "app-server"] if name == "codex" else [exe, "usage", "--json"]
+    args = [exe, *{"codex": ["app-server"], "agy": ["usage", "--json"],
+                   # A local command: it reports usage without calling a model.
+                   "claude": ["-p", "/usage", "--no-session-persistence", "--strict-mcp-config",
+                              "--settings", '{"disableAllHooks": true}']}[name]]
     if os.name == "nt" and exe.lower().endswith((".cmd", ".bat")):
         return [os.environ.get("COMSPEC", "cmd.exe"), "/d", "/c", *args]
     return args
@@ -190,16 +212,22 @@ def stop_tree(process):
 
 
 def request(provider):
-    with subprocess.Popen(binary(provider), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    # A neutral folder keeps project hooks and instructions out, and Claude's own variables
+    # would make it act as part of the session that started us.
+    state_dir().mkdir(parents=True, exist_ok=True)
+    env = {k: v for k, v in os.environ.items() if k == "CLAUDE_CONFIG_DIR" or not k.startswith("CLAUDE")}
+    with subprocess.Popen(binary(provider), cwd=state_dir(), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, start_new_session=os.name != "nt") as process:
-        if provider == "antigravity":
+        if provider != "codex":
             try:
-                raw, _ = process.communicate(timeout=15)
+                raw, _ = process.communicate(timeout=30)
             except subprocess.TimeoutExpired:
                 stop_tree(process)
                 raise
             if process.returncode:
                 raise ValueError("Usage command failed")
+            if provider == "claude":
+                return parse_claude(raw.decode("utf-8", "replace"))
             return parse_antigravity(json.loads(raw))
 
         result = []
@@ -246,8 +274,6 @@ def refresh_quota(provider, cooldown=300):
         return {"snapshot": read_quotas()[provider],
                 "cooldown_remaining_s": cooldowns().get(provider, 0), **extra}
 
-    if provider == "claude":
-        return cached(note="Claude updates passively on the next turn.")
     if provider not in _LOCKS:
         raise ValueError("Unsupported provider")
     lock = _LOCKS[provider]

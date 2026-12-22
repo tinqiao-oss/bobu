@@ -19,6 +19,16 @@ glancery serve
 
 页面可见时每 2.5 秒读取一次本地状态。展开卡片即可查看事件、子任务和详细信息。Recent 标签显示当前未在运行或等待审批的任务。等待审批超过两分钟时，看板会提示状态尚未确认。卡片标题优先使用会话自己的标题，没有标题时显示文件夹名。如果无法验证进程身份，交互任务连续十分钟没有新活动就会显示状态未知，计时停在最后一次观测。子任务在上报结束前退出或进程号被复用时，看板会提示连接已断开。
 
+## 实时数据流（不装钩子）
+
+`glancery feed` 不需要安装任何集成，也不改任何配置。它每秒读取一次三家工具自己留在本机的记录，有变化就向标准输出写一行 JSON，供[桌面小窗](desktop/README.md)等程序使用。标准输入关闭时它随之退出。
+
+- Claude Code 从 `~/.claude/sessions/*.json` 读取忙碌、等待你和空闲状态。
+- Codex 从会话记录读取任务的开始与结束，以及周额度。它不记录是否在等待批准，等待时仍显示为运行中。
+- Antigravity 从会话索引读取最后活动时间。一分钟没有动静就显示为停下，可能是做完了，也可能在等你确认。
+
+这些记录的格式都没有官方文档，工具升级后可能失效。看板页面和 `glancery status` 仍使用下面的钩子。
+
 ## 数据与覆盖范围
 
 | 集成 | 相对于用户主目录的配置文件 | 可观测信息 |
@@ -33,14 +43,15 @@ Glancery **不读取任何凭据**，也不会直接请求服务商 API 或定�
 
 ## 额度
 
-缺少数据的时间窗口显示为 Unknown。看板显示剩余百分比、重置时间和快照距今时长。Claude 在下次收到有效状态栏数据时更新。点击 Refresh Quota 会通过官方 CLI 刷新 Codex 和 Antigravity。也可以单独手动刷新。
+缺少数据的时间窗口显示为 Unknown。看板显示剩余百分比、重置时间和快照距今时长。Claude 在收到有效状态栏数据时自动更新。点击 Refresh Quota 会通过官方 CLI 刷新全部三家。也可以单独手动刷新。向 `glancery feed` 的标准输入写入 `refresh`，会刷新超过十分钟的额度。
 
 ```sh
+glancery refresh-quota claude
 glancery refresh-quota codex
 glancery refresh-quota antigravity
 ```
 
-Codex 通过 `codex app-server` 调用 `account/rateLimits/read`，Antigravity 使用 `agy usage --json`。官方工具自行处理身份验证，可能会连接各自的服务。请求超时为 15 秒，失败时保留原快照。每个服务商独立计算冷却时间，最短为 300 秒，失败也计入冷却，重启后仍然生效。可为 `serve` 或 `refresh-quota` 添加 `--cooldown 600` 延长冷却时间。
+Codex 通过 `codex app-server` 调用 `account/rateLimits/read`，Antigravity 使用 `agy usage --json`，Claude 使用 `claude -p "/usage"`，不调用模型。官方工具自行处理身份验证，可能会连接各自的服务。Codex 的请求超时为 15 秒，其余为 30 秒，失败时保留原快照。每个服务商独立计算冷却时间，最短为 300 秒，失败也计入冷却，重启后仍然生效。可为 `serve` 或 `refresh-quota` 添加 `--cooldown 600` 延长冷却时间。
 
 外部脚本可通过标准输入向 `glancery emit --quota-codex` 传入以下格式的 JSON。也可以直接写入 `snapshots/manual/codex.json`，此时需要提供采集时间。
 

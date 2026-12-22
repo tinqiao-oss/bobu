@@ -1,10 +1,10 @@
 """Fold immutable observations without inferring relationships from timing."""
 
 import time
-from datetime import datetime
 
 from . import proc, transcript
 from .paths import state_dir
+from .transcript import seconds
 from .store import clean, iso, read_events, records
 
 PRIORITY = {"waiting_approval": 0, "running": 1, "failed": 2, "disconnected": 2,
@@ -14,10 +14,6 @@ FIELDS = ("model", "cwd", "label", "role", "outcome", "log_path", "parent_sessio
           "parent_source", "parent_run_id", "retry_of", "transcript_path")
 KINDS = TERMINAL | {"session_start", "turn_start", "waiting_approval", "session_end",
                     "run_start", "run_update", "run_end", "activity", "idle"}
-
-
-def seconds(stamp):
-    return datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
 
 
 def passive_events():

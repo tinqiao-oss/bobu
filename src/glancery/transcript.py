@@ -7,12 +7,17 @@ falls back to hook events.
 """
 
 import json
+from datetime import datetime
 from pathlib import Path
 
-from .store import clean, iso
+from .store import clean, iso, open_shared
 
 TAIL = 256 * 1024
 _CACHE = {}
+
+
+def seconds(stamp):
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
 
 
 def _tail(path, limit):
@@ -21,7 +26,7 @@ def _tail(path, limit):
         if path.suffix != ".jsonl" or path.is_symlink() or not path.is_file():
             return None
         info = path.stat()
-        with open(path, "rb") as stream:
+        with open_shared(path) as stream:
             start = max(0, info.st_size - limit)
             stream.seek(start)
             lines = stream.read(limit).split(b"\n")

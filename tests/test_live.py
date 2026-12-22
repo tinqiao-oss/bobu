@@ -1,0 +1,215 @@
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import time
+from pathlib import Path
+from unittest.mock import patch
+
+from glancery import feed, live, proc, store
+from support import LocalCase
+
+NOW = 1_800_000_000
+
+
+class Cases(LocalCase):
+    def setUp(self):
+        super().setUp()
+        for key in ("CLAUDE_CONFIG_DIR", "CODEX_HOME"):
+            if key in os.environ:
+                self.addCleanup(os.environ.__setitem__, key, os.environ.pop(key))
+
+
+class ClaudeSessions(Cases):
+    def session(self, sid, status, age=5, **extra):
+        path = self.home / f".claude/sessions/{sid}.json"
+        data = {"pid": os.getpid(), "sessionId": sid, "cwd": "E:\\work\\site", "name": "Auto name",
+                "status": status, "statusUpdatedAt": (NOW - age) * 1000, **extra}
+        store.atomic_json(path, data)
+
+    def rows(self, reader=None):
+        return {r["id"][7:]: r for r in (reader or live.Claude()).rows(NOW)}
+
+    def test_states_and_times(self):
+        self.session("a", "busy", promptedAt=(NOW - 90) * 1000)
+        self.session("b", "waiting", 40, waitingFor="input needed")
+        self.session("c", "idle", 30, promptedAt=(NOW - 90) * 1000)
+        self.session("d", "idle", 30)
+        self.session("e", "idle", 700, promptedAt=(NOW - 900) * 1000)
+        rows = self.rows()
+        self.assertEqual({k: (r["state"], NOW - r["since"]) for k, r in rows.items()},
+                         {"a": ("running", 90), "b": ("waiting", 40), "c": ("done", 30)})
+        self.assertEqual(rows["a"]["title"], "Auto name")
+
+    def test_a_session_seen_busy_counts_as_done(self):
+        reader = live.Claude()
+        self.session("a", "busy")
+        self.rows(reader)
+        self.session("a", "idle")
+        self.assertEqual(self.rows(reader)["a"]["state"], "done")
+
+    def test_a_half_written_file_keeps_its_row(self):
+        reader = live.Claude()
+        self.session("a", "busy")
+        self.assertIn("a", self.rows(reader))
+        path = self.home / ".claude/sessions/a.json"
+        whole = path.read_text(encoding="utf-8")
+        path.write_text(whole[:50], encoding="utf-8")
+        self.assertIn("a", self.rows(reader))
+        path.write_text(whole.replace("busy", "waiting"), encoding="utf-8")
+        self.assertEqual(self.rows(reader)["a"]["state"], "waiting")
+        path.unlink()
+        self.assertEqual(self.rows(reader), {})
+
+    def test_dead_reused_or_own_processes_are_skipped(self):
+        self.session("dead", "busy", pid=2**31 - 5)
+        self.session("own", "busy", cwd=str(self.root))
+        if os.name == "nt":
+            self.session("reused", "busy", procStart="116444736000000001")
+            ticks = int(proc.process_started_at(os.getpid()) * 10_000_000) + 116444736000000000
+            self.session("same", "busy", procStart=str(ticks))
+        self.assertEqual(set(self.rows()), {"same"} if os.name == "nt" else set())
+
+    def test_transcript_title_and_interruption(self):
+        folder = self.home / ".claude/projects/p"
+        folder.mkdir(parents=True)
+        stamp = "2027-01-15T08:00:00Z"
+        rows = [{"type": "ai-title", "aiTitle": "Real title"},
+                {"type": "user", "timestamp": stamp, "message": {"content": [
+                    {"type": "text", "text": "[Request interrupted by user]"}]}}]
+        (folder / "a.jsonl").write_text("\n".join(map(json.dumps, rows)) + "\n", encoding="utf-8")
+        self.session("a", "busy")
+        reader = live.Claude()
+        self.assertEqual(self.rows(reader)["a"]["title"], "Real title")
+        self.session("a", "idle")
+        self.assertEqual(self.rows(reader), {})
+
+
+class CodexSessions(Cases):
+    def path(self, sid):
+        path = self.home / time.strftime(".codex/sessions/%Y/%m/%d", time.localtime(NOW)) / f"rollout-{sid}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def write(self, sid, *events, source="vscode", pad=0):
+        lines = [{"type": "session_meta", "payload": {"id": sid, "cwd": "E:\\work\\site", "source": source}}]
+        lines += [{"type": "filler", "text": "x" * 1000}] * pad
+        self.path(sid).write_text("".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8")
+        self.append(sid, *events)
+
+    def append(self, sid, *events):
+        with open(self.path(sid), "a", encoding="utf-8") as stream:
+            for age, kind, *extra in events:
+                payload = {"type": kind, **(extra[0] if extra else {})}
+                stream.write(json.dumps({"timestamp": store.iso(NOW - age), "type": "event_msg", "payload": payload}) + "\n")
+
+    def rows(self, reader=None):
+        return {r["id"][6:]: (r["state"], NOW - r["since"]) for r in (reader or live.Codex()).rows(NOW)}
+
+    def test_turns(self):
+        self.write("run", (100, "task_started"), (3, "other"))
+        self.write("done", (100, "task_started"), (50, "task_complete"))
+        self.write("stopped", (100, "task_started"), (50, "turn_aborted"))
+        self.write("worker", (100, "task_started"), (50, "task_complete"), source="exec")
+        self.write("silent", (4000, "task_started"), (3000, "other"))
+        self.write("child", (100, "task_started"), source={"subagent": {}})
+        self.assertEqual(self.rows(), {"run": ("running", 100), "done": ("done", 50)})
+
+    def test_follows_a_growing_file(self):
+        self.write("a", (100, "task_started"))
+        reader = live.Codex()
+        self.assertEqual(self.rows(reader), {"a": ("running", 100)})
+        with open(self.path("a"), "a", encoding="utf-8") as stream:
+            stream.write('{"timestamp": "2027-')
+        self.assertEqual(self.rows(reader), {"a": ("running", 100)})
+        self.path("a").write_text(self.path("a").read_text(encoding="utf-8")[:-20], encoding="utf-8")
+        self.append("a", (10, "task_complete"))
+        self.assertEqual(self.rows(reader), {"a": ("done", 10)})
+
+    def test_turn_that_began_before_the_tail(self):
+        self.write("a", (9000, "task_complete"), (4000, "task_started"))
+        with open(self.path("a"), "a", encoding="utf-8") as stream:
+            stream.writelines(json.dumps({"type": "filler", "text": "x" * 1000}) + "\n" for _ in range(1200))
+        self.append("a", (5, "other"))
+        self.assertEqual(self.rows(), {"a": ("running", 4000)})
+
+    def test_replaced_and_malformed_files(self):
+        self.path("0bad").write_text('{"type": "session_meta", "payload": ["x"]}\n', encoding="utf-8")
+        self.write("a", (100, "task_started"), (90, "other"), (80, "other"))
+        reader = live.Codex()
+        self.assertEqual(self.rows(reader), {"a": ("running", 100)})
+        self.write("a", (5, "task_complete"))
+        self.rows(reader)
+        self.assertEqual(self.rows(reader), {"a": ("done", 5)})
+
+    def test_weekly_limit(self):
+        def limits(used, resets):
+            return {"rate_limits": {"primary": {"used_percent": 1, "window_minutes": 300},
+                                    "secondary": {"used_percent": used, "window_minutes": 10080, "resets_at": resets}}}
+        self.write("old", (100, "token_count", limits(10, NOW + 99)))
+        self.write("new", (50, "token_count", limits(25, NOW + 99)))
+        reader = live.Codex()
+        self.rows(reader)
+        self.assertEqual(reader.weekly(NOW), (75, NOW - 50))
+        self.assertIsNone(reader.weekly(NOW + 100))
+
+
+class AntigravitySessions(Cases):
+    def add(self, name, *rows):
+        path = self.home / ".gemini" / name / "conversation_summaries.db"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        database = sqlite3.connect(path)
+        database.execute("CREATE TABLE IF NOT EXISTS conversation_summaries (conversation_id, title, workspace_uris, "
+                         "source, last_modified_time, last_user_input_time, parent_conversation_id)")
+        stamp = lambda age: time.strftime("%Y-%m-%d %H:%M:%S.1234567+00:00", time.gmtime(NOW - age))
+        for sid, title, source, modified, asked, *parent in rows:
+            database.execute("INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?,?)",
+                             (sid, title, "file:///e:/site", source, stamp(modified), stamp(asked), *(parent or [""])))
+        database.commit()
+        database.close()
+
+    def test_activity(self):
+        self.add("antigravity", ("run", "Title", "", 3, 80), ("quiet", "", "", 90, 200), ("old", "", "", 900, 999),
+                 ("child", "", "", 3, 80, "run"), ("cli", "", "CORTEX_TRAJECTORY_SOURCE_CLI", 90, 200))
+        self.add("antigravity-cli", ("cli", "", "", 80, 200))
+        rows = {r["id"][12:]: (r["title"], r["state"], NOW - r["since"]) for r in live.Antigravity().rows(NOW)}
+        self.assertEqual(rows, {"run": ("Title", "running", 80), "quiet": ("Gemini · site", "stopped", 90)})
+
+
+class Feed(Cases):
+    def test_one_broken_source_keeps_the_others(self):
+        self.assertEqual(live.Live().rows(NOW), [])
+        reader = live.Live()
+        good = live.row("claude", "a", "A", "running", NOW)
+        broken = type("Broken", (), {"rows": lambda self, now: (_ for _ in ()).throw(KeyError("x"))})()
+        fine = type("Fine", (), {"rows": lambda self, now: [good]})()
+        reader.sources = [broken, fine]
+        self.assertEqual(reader.rows(NOW), [good])
+
+    def test_weekly_picks_the_newest_and_drops_expired(self):
+        window = lambda left, resets, group=None: {"window": "7d", "remaining_percent": left, "resets_at": resets, "group": group}
+        quotas = {"claude": {"seven_day": {**window(40, store.iso(NOW - 1)), "captured_at": store.iso(NOW - 9)}},
+                  "codex": {"windows": [window(60, None)], "captured_at": store.iso(NOW - 100)},
+                  "antigravity": {"windows": [window(80, None), window(10, None)], "captured_at": store.iso(NOW)}}
+        self.assertEqual(feed.weekly(quotas, (75, NOW - 5), NOW), {"codex": (75, NOW - 5), "antigravity": (80, NOW)})
+        self.assertEqual(feed.weekly(quotas, (75, NOW - 500), NOW)["codex"], (60, NOW - 100))
+
+    def test_refresh_only_when_old(self):
+        with patch.object(feed, "refresh_quota") as call:
+            feed.refresh({"claude": (1, NOW - 10), "codex": (1, NOW - 601)}, NOW)
+            time.sleep(.1)
+        self.assertEqual({c.args[0] for c in call.call_args_list}, {"codex", "antigravity"})
+
+    def test_ends_with_its_parent(self):
+        src = str(Path(feed.__file__).parents[1])
+        child = subprocess.Popen([sys.executable, "-c", f"import sys; sys.path.insert(0, {src!r}); "
+                                  "from glancery.cli import main; main(['feed'])"],
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        try:
+            self.assertEqual(json.loads(child.stdout.readline()), {"rows": [], "quota": {}})
+            child.stdin.close()
+            self.assertEqual(child.wait(5), 0)
+        finally:
+            child.kill()
+            child.stdout.close()

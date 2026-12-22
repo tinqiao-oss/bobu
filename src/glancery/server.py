@@ -98,9 +98,9 @@ class Handler(BaseHTTPRequestHandler):
             provider = body["provider"]
         except (ValueError, RecursionError):
             return self.reply(400)
-        if provider not in ("all", "codex", "antigravity"):
+        if provider not in ("all", "claude", "codex", "antigravity"):
             return self.reply(400)
-        names = ("codex", "antigravity") if provider == "all" else (provider,)
+        names = ("claude", "codex", "antigravity") if provider == "all" else (provider,)
         self.reply(200, {name: refresh_quota(name, self.server.cooldown) for name in names})
 
 

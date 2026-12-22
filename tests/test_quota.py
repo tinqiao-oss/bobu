@@ -15,9 +15,28 @@ class Quotas(LocalCase):
                                                "seven_day": {"used_percent": 98}})
         store.atomic_json(path / "two.json", {"captured_at": 2, "five_hour": {"used_percent": 42}})
         with patch("subprocess.Popen", side_effect=AssertionError):
-            values = quota.refresh_quota("claude")["snapshot"]
+            values = quota.read_quotas()["claude"]
         self.assertEqual(values["five_hour"]["used_percent"], 42)
         self.assertEqual(values["seven_day"]["remaining_percent"], 2)
+
+    def test_claude_usage_text(self):
+        text = ("You are currently using your subscription\n\n"
+                "Current session: 4% used \u00b7 resets Dec 22, 4:50pm (Asia/Singapore)\n"
+                "Current week (all models): 12.5% used \u00b7 resets Dec 29, 12pm (Asia/Singapore)\n"
+                "Current week (Fable): 99% used \u00b7 resets Dec 29, 12pm (Asia/Singapore)\n")
+        args = [sys.executable, "-I", "-S", "-c", f"import sys; sys.stdout.buffer.write({text.encode()!r})"]
+        with patch.object(quota, "binary", return_value=args):
+            values = quota.refresh_quota("claude")["snapshot"]
+        self.assertEqual(values["five_hour"]["used_percent"], 4)
+        self.assertEqual((values["seven_day"]["remaining_percent"], values["seven_day"]["source"]), (87.5, "manual"))
+        with self.assertRaises(ValueError):
+            quota.parse_claude("Please log in")
+
+    def test_requests_leave_the_calling_session_behind(self):
+        program = "import os; print('Current session: %d%% used' % ('CLAUDECODE' in os.environ), os.getcwd())"
+        with patch.object(quota, "binary", return_value=[sys.executable, "-I", "-S", "-c", program]), \
+                patch.dict("os.environ", {"CLAUDECODE": "1"}):
+            self.assertEqual(quota.request("claude")["windows"][0]["used_percent"], 0)
 
     def test_passive_or_manual(self):
         quota.save_manual("antigravity", {"captured_at": 50, "windows": [{"remaining_percent": 20}]})
@@ -87,7 +106,7 @@ for method in ("initialize", "initialized", "account/rateLimits/read"):
             child.communicate.side_effect = subprocess.TimeoutExpired("agy", 15)
             with self.assertRaises(subprocess.TimeoutExpired):
                 quota.request("antigravity")
-            child.communicate.assert_called_once_with(timeout=15)
+            child.communicate.assert_called_once_with(timeout=30)
             stop.assert_called_once_with(child)
 
     def test_single_flight(self):

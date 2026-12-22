@@ -1,13 +1,24 @@
-# Glancery desktop island (prototype)
+# Glancery desktop island
 
-A small liquid-glass island at the top of the screen. Windows only for now, and it
-shows **demo data**: it is not connected to the board yet.
+A small liquid-glass island on the desktop. It shows which agent waits for you, what just
+finished, what is running and how much of each weekly quota is left. Windows only for now.
+
+It runs `glancery feed`, which needs no hooks and changes no agent configuration. If `glancery`
+is not on `PATH`, name the command in `%APPDATA%\dev.glancery.desktop\config.json`:
+
+```json
+{"feed": ["C:/path/to/python.exe", "-m", "glancery", "feed"]}
+```
+
+Quotas are refreshed through the official command-line tools when the island starts or opens,
+and only if they are more than ten minutes old.
 
 - Push the cursor against the top centre of any screen, or press `Ctrl+Alt+G`, to open it. Move away to close it.
 - Drag the open panel anywhere. Let go near an edge and it attaches there, and opens from that edge from then on.
   Let go in the open and it floats as a pill; rest the cursor on it to open it. The place is remembered
   (`%APPDATA%\dev.glancery.desktop\place.json`); the tray menu moves it back to the top.
-- While something waits for approval, a small pill stays visible. Clicks go through it. With nothing waiting, the island is hidden.
+- A small pill stays visible while an agent waits for you (orange), has finished in the last ten minutes (green), or went
+  quiet (yellow, Antigravity only: it may be done or may need you). Clicks go through it. Otherwise the island is hidden.
 - It stays out of the way of full-screen windows and while a mouse button is held.
 - Quit from the tray icon.
 
@@ -17,5 +28,5 @@ filming itself, the island is excluded from capture, so it does not appear in sc
 
 ```
 cargo build --release
-target/release/glancery-desktop.exe          # add --calm to start with nothing waiting
+target/release/glancery-desktop.exe
 ```

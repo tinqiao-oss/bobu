@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import sys
 import tempfile
 import time
 import uuid
@@ -57,11 +58,32 @@ def write_event(event):
     return event
 
 
+def _share_everything(path, flags):
+    """Python's own open() makes another program's rename or delete fail while we read."""
+    import ctypes as c
+    import msvcrt
+    from ctypes import wintypes as w
+
+    create = c.WinDLL("kernel32", use_last_error=True).CreateFileW
+    create.argtypes = (w.LPCWSTR, w.DWORD, w.DWORD, c.c_void_p, w.DWORD, w.DWORD, w.HANDLE)
+    create.restype = w.HANDLE
+    # GENERIC_READ, share read | write | delete, OPEN_EXISTING.
+    handle = create(os.fspath(path), 0x80000000, 7, None, 3, 0x80, None)
+    if handle == w.HANDLE(-1).value:
+        raise c.WinError(c.get_last_error())
+    return msvcrt.open_osfhandle(handle, os.O_RDONLY)
+
+
+def open_shared(path):
+    """Open another program's file for reading without getting in its way."""
+    return open(path, "rb", opener=_share_everything if sys.platform == "win32" else None)
+
+
 def read_json(path):
     try:
         if path.suffix != ".json" or path.is_symlink() or not path.is_file():
             return None
-        with open(path, "rb") as stream:
+        with open_shared(path) as stream:
             raw = stream.read(65537)
         if len(raw) <= 65536:
             value = json.loads(raw.decode("utf-8"), parse_constant=reject_constant)

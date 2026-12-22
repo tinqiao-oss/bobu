@@ -1,17 +1,19 @@
-//! Glancery desktop island (prototype, Windows only, demo data).
+//! Glancery desktop island (Windows only).
 //! Push the cursor against its screen edge, or press Ctrl+Alt+G, to open it; drag it anywhere.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod feed;
 mod island;
 mod win;
 
+use feed::Feed;
 use island::{Edge, Input, Island, Place, View, MARGIN, PANEL};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tauri::menu::{CheckMenuItem, Menu, MenuItem};
+use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
@@ -19,13 +21,19 @@ const WINDOW: (f64, f64) = (PANEL.0 + 2.0 * MARGIN, PANEL.1 + 2.0 * MARGIN);
 const HIDE_ANIMATION: Duration = Duration::from_millis(600);
 
 struct Shared {
-    waiting: AtomicBool,
+    feed: Feed,
     reset: AtomicBool,
     /// Last payload sent to the page, for when it loads later than the first event.
     payload: Mutex<Value>,
 }
 
-fn payload(isl: &Island, waiting: bool) -> Value {
+/// Something waits for the user: a question, an approval or a finished task.
+fn wants_attention(data: &Option<Value>) -> bool {
+    let rows = data.as_ref().and_then(|d| d["rows"].as_array());
+    rows.is_some_and(|rows| rows.iter().any(|r| r["state"] != "running"))
+}
+
+fn payload(isl: &Island, data: &Option<Value>) -> Value {
     let view = match isl.view {
         View::Hidden => "hidden",
         View::Pill => "pill",
@@ -40,12 +48,10 @@ fn payload(isl: &Island, waiting: bool) -> Value {
     json!({
         "view": view,
         "edge": isl.place.edge.name(),
-        "pill": isl.place.pill(waiting),
+        "pill": isl.place.pill(wants_attention(data)),
         "dragging": isl.dragging(),
         "bounds": (!isl.moving()).then(|| [x(a.left), y(a.top), x(a.right), y(bottom)]),
-        "waiting": waiting.then(|| json!({"title": "官网首页改版", "minutes": 6})),
-        "running": [{"title": "发版前审计", "minutes": 24}, {"title": "第 53 期口播稿", "minutes": 18}],
-        "quota": [["Claude", 29], ["Codex", 47], ["Gemini", 73]],
+        "data": data,
     })
 }
 
@@ -109,7 +115,7 @@ fn run_loop(app: AppHandle, hwnd: win::Handle, toggle: win::Handle) {
         let now = Instant::now();
         let (x, y) = win::cursor();
         let here = win::screen_at(x, y);
-        let waiting = shared.waiting.load(Relaxed);
+        let data = shared.feed.latest();
         if shared.reset.swap(false, Relaxed) {
             isl.move_to(Place::default(), win::screen_at(0, 0));
             save_place(&app, &isl);
@@ -123,7 +129,7 @@ fn run_loop(app: AppHandle, hwnd: win::Handle, toggle: win::Handle) {
             button: win::button_down(),
             on_island: win::hits(hwnd, x, y),
             toggled: win::hotkey_pressed() | win::signalled(toggle.0),
-            waiting,
+            waiting: wants_attention(&data),
         });
         if dropped {
             save_place(&app, &isl);
@@ -133,12 +139,15 @@ fn run_loop(app: AppHandle, hwnd: win::Handle, toggle: win::Handle) {
             shown_at = isl.center;
             win::show(hwnd, isl.center, WINDOW, isl.screen.scale);
         }
-        let next = payload(&isl, waiting);
+        let next = payload(&isl, &data);
         if next != sent {
             if next["view"] != sent["view"] {
                 if isl.view == View::Hidden {
                     hide_at = Some(now + HIDE_ANIMATION);
                 } else {
+                    if isl.view == View::Open {
+                        shared.feed.refresh();
+                    }
                     hide_at = None;
                     win::show(hwnd, isl.center, WINDOW, isl.screen.scale);
                 }
@@ -159,13 +168,16 @@ fn run_loop(app: AppHandle, hwnd: win::Handle, toggle: win::Handle) {
 fn main() {
     // A second start opens the running one and exits.
     let Some(toggle) = win::single_instance() else { return };
-    // `--calm` starts the demo with nobody waiting, so the island stays out of sight.
-    let waiting = !std::env::args().any(|a| a == "--calm");
 
     tauri::Builder::default()
-        .manage(Shared { waiting: AtomicBool::new(waiting), reset: AtomicBool::new(false), payload: Mutex::new(Value::Null) })
         .invoke_handler(tauri::generate_handler![state, backdrop])
         .setup(move |app| {
+            let config = app.path().app_config_dir().ok().map(|d| d.join("config.json"));
+            app.manage(Shared {
+                feed: Feed::start(config),
+                reset: AtomicBool::new(false),
+                payload: Mutex::new(Value::Null),
+            });
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("Glancery")
                 .inner_size(WINDOW.0, WINDOW.1)
@@ -182,19 +194,14 @@ fn main() {
             let hwnd = win::Handle(window.hwnd()?.0 as _);
             win::prepare(hwnd.0);
 
-            let wait = CheckMenuItem::with_id(app, "wait", "演示：有人等你批准", true, waiting, None::<&str>)?;
             let reset = MenuItem::with_id(app, "reset", "回到屏幕顶部中间", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&wait, &reset, &quit])?;
+            let menu = Menu::with_items(app, &[&reset, &quit])?;
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().expect("bundled icon").clone())
-                .tooltip("Glancery（演示数据）")
+                .tooltip("Glancery")
                 .menu(&menu)
                 .on_menu_event(move |app, e| match e.id().as_ref() {
-                    "wait" => {
-                        let on = wait.is_checked().unwrap_or(true);
-                        app.state::<Shared>().waiting.store(on, Relaxed);
-                    }
                     "reset" => app.state::<Shared>().reset.store(true, Relaxed),
                     "quit" => app.exit(0),
                     _ => {}

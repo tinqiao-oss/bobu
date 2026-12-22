@@ -19,6 +19,16 @@ Install just the providers you use, or run `glancery install all`. **Run `/hooks
 
 The board polls only its local state every 2.5 seconds while visible. Expand a card for events, child runs and metadata. **Recent** groups inactive tasks. Approval prompts older than two minutes are marked unconfirmed. Cards use the session's own title and fall back to the folder name. Without verified process identity, an interactive turn becomes stale after ten minutes without activity and the timer freezes at the last observation. A disconnected worker stopped before reporting a finish, or its PID was reused.
 
+## Live feed, without hooks
+
+`glancery feed` needs no installed integration and changes no configuration. Once a second it reads the records that the three tools already keep on this machine, and writes one JSON line to standard output when something changed. The [desktop island](desktop/README.md) uses it. It ends when its standard input closes.
+
+- Claude Code: busy, waiting for you and idle, from `~/.claude/sessions/*.json`.
+- Codex: turn starts and ends and the weekly limit, from session files. They do not record approval prompts, so a waiting turn still shows as running.
+- Antigravity: last activity, from its conversation index. After a quiet minute a conversation shows as stopped, which can mean finished or waiting for you.
+
+None of these formats is documented, so an update to a tool may break them. The board and `glancery status` still use the hooks below.
+
 ## Data and coverage
 
 | Integration | Configuration relative to home | Observations |
@@ -33,14 +43,15 @@ The server binds only to IPv4 loopback, checks the Host header, and requires the
 
 ## Quota
 
-Missing windows show **Unknown**. The board displays remaining percentages, reset times and snapshot age. Claude updates on the next supported status line. **Refresh Quota** requests Codex and Antigravity through the installed official CLIs. To request just one, run either command manually.
+Missing windows show **Unknown**. The board displays remaining percentages, reset times and snapshot age. Claude also updates with each supported status line. **Refresh Quota** requests all three through the installed official CLIs. To request just one, run its command. Writing `refresh` to the standard input of `glancery feed` refreshes quotas older than ten minutes.
 
 ```sh
+glancery refresh-quota claude
 glancery refresh-quota codex
 glancery refresh-quota antigravity
 ```
 
-Codex uses `codex app-server` with `account/rateLimits/read`. Antigravity uses `agy usage --json`. The CLIs handle their own authentication and may contact their providers. Requests have a 15-second timeout. A failed attempt preserves the previous snapshot. Each provider has a persisted cooldown of at least 300 seconds, including failed attempts. Increase it with `--cooldown 600` on `serve` or `refresh-quota`.
+Codex uses `codex app-server` with `account/rateLimits/read`. Antigravity uses `agy usage --json`. Claude uses `claude -p "/usage"`, which calls no model. The CLIs handle their own authentication and may contact their providers. Requests time out after 15 seconds for Codex and 30 for the others. A failed attempt preserves the previous snapshot. Each provider has a persisted cooldown of at least 300 seconds, including failed attempts. Increase it with `--cooldown 600` on `serve` or `refresh-quota`.
 
 An external script can pipe a normalized JSON object into `glancery emit --quota-codex`. The same format works in `snapshots/manual/codex.json` with a required capture time for direct file writes.
 

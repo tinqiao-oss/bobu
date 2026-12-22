@@ -58,10 +58,10 @@ class Routes(LocalCase):
             self.assertEqual(self.post(**{"X-Glancery-Token": "bad"}), 403)
             self.assertEqual(self.call("/api/refresh-quota", "POST", "{}")[0], 403)
             self.assertEqual(self.post("x" * 4097), 413)
-            for bad in ["[]", "{", '{"provider":"claude"}', '{"provider":"all","extra":1}']:
+            for bad in ["[]", "{", '{"provider":"other"}', '{"provider":"all","extra":1}']:
                 self.assertEqual(self.post(bad), 400)
 
     def test_authorized_refresh(self):
         with patch.object(server, "refresh_quota", return_value={}) as refresh:
             self.assertEqual(self.post(), 200)
-            self.assertEqual([c.args[0] for c in refresh.call_args_list], ["codex", "antigravity"])
+            self.assertEqual([c.args[0] for c in refresh.call_args_list], ["claude", "codex", "antigravity"])

@@ -6,6 +6,7 @@ import os
 import sys
 
 from . import __version__, installer, proc
+from .feed import feed
 from .quota import refresh_quota, save_manual
 from .server import current_state, serve
 from .store import clean, write_event
@@ -64,6 +65,7 @@ def parser():
     board.add_argument("--port", type=int, default=8765)
     board.add_argument("--retention-days", type=positive, default=7)
     status = commands.add_parser("status", help="Print passive state as JSON")
+    commands.add_parser("feed", help="Stream live state as JSON lines, without hooks")
     for sub in (board, status):
         sub.add_argument("--days", type=positive, default=2)
     for action in ("install", "uninstall", "doctor"):
@@ -95,6 +97,8 @@ def main(argv=None):
         if args.action == "serve":
             serve(args.port, args.days, args.retention_days, args.cooldown)
             return 0
+        if args.action == "feed":
+            feed()
         if args.action == "status":
             result = current_state(args.days)
         elif args.action == "emit":

@@ -15,6 +15,16 @@ class Storage(LocalCase):
         self.assertNotIn(b"\r", path.read_bytes())
         self.assertIn("Tést".encode(), path.read_bytes())
 
+    def test_reading_does_not_get_in_the_way(self):
+        path = self.home / "a.json"
+        path.write_text("old", encoding="utf-8")
+        with store.open_shared(path) as stream:
+            path.write_text("new", encoding="utf-8")
+            path.unlink()
+            self.assertEqual(stream.read(), b"new")
+        with self.assertRaises(FileNotFoundError):
+            store.open_shared(path)
+
     def test_tolerates_corrupt_and_large_files(self):
         for name, content in [("bad.json", "{"), ("big.json", " " * 65536 + "{}"),
                               ("wrong.json", "[]"), ("badnum.json", '{"n": NaN}'),

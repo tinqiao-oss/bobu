@@ -39,27 +39,58 @@ let dragging = false;
 let frameDirty = true;
 let last = 0;
 let ticking = false;
+let shown = null;
 
-function render(data) {
-  const { waiting, running, quota } = data;
-  const narrow = data.edge === 'left' || data.edge === 'right';
-  $('pill').className = waiting ? '' : 'calm';
-  $('pill-title').textContent = narrow ? '' : waiting ? waiting.title : `${running.length} 个在跑`;
-  $('pill-time').textContent = waiting ? `${waiting.minutes} 分` : '';
+const NAMES = { claude: 'Claude', codex: 'Codex', antigravity: 'Gemini' };
+// What each state is called in the panel heading, before the time.
+const STATE = { waiting: '在等你', done: '做完了', stopped: '停下了' };
+
+function ago(since) {
+  const minutes = Math.floor(Math.max(0, Date.now() / 1000 - since) / 60);
+  if (minutes < 60) return `${Math.max(1, minutes)} 分`;
+  return `${Math.floor(minutes / 60)} 时 ${minutes % 60} 分`;
+}
+
+function line(title, note, state) {
+  const li = el('li');
+  li.append(el('span', '', title), el('span', `soft ${state}`, note));
+  return li;
+}
+
+function render({ edge, data }) {
+  const rows = data?.rows ?? [];
+  const running = rows.filter((r) => r.state === 'running');
+  const top = rows.find((r) => r.state !== 'running');
+  const state = top?.state ?? 'calm';
+  const count = `${running.length} 个在跑`;
+
+  const narrow = edge === 'left' || edge === 'right';
+  $('pill').className = state;
+  $('pill-title').textContent = narrow ? '' : top ? top.title : count;
+  $('pill-time').textContent = top ? ago(top.since) : '';
+
   const label = $('label');
-  label.className = waiting ? '' : 'calm';
-  label.replaceChildren(...(waiting ? [el('i', 'dot')] : []), waiting ? `等你批准 ${waiting.minutes} 分钟` : `${running.length} 个任务在跑`);
-  $('title').textContent = waiting ? waiting.title : '现在没人等你';
-  $('running').replaceChildren(...running.map((t) => {
-    const li = el('li');
-    li.append(el('span', '', t.title), el('span', 'soft', `${t.minutes} 分`));
-    return li;
-  }));
-  $('quota').replaceChildren(...quota.map(([name, left]) => {
+  label.className = state;
+  label.replaceChildren(...(top ? [el('i', 'dot')] : []), !data ? '没有数据'
+    : top ? `${NAMES[top.source]} ${STATE[state]} · ${ago(top.since)}` : running.length ? count : '没有任务在跑');
+  $('title').textContent = !data ? '没连上 glancery' : top ? top.title : '现在没人等你';
+
+  const rest = rows.filter((r) => r !== top);
+  const fits = rest.length > 2 ? 1 : 2;
+  const items = rest.slice(0, fits).map((r) => line(r.title, r.state === 'running' ? ago(r.since) : STATE[r.state], r.state));
+  if (rest.length > fits) {
+    const more = el('li');
+    more.append(el('span', 'more', `还有 ${rest.length - fits} 个`));
+    items.push(more);
+  }
+  $('running').replaceChildren(...items);
+
+  $('quota').replaceChildren(...Object.entries(NAMES).map(([key, name]) => {
+    const left = data?.quota[key];
     const li = el('li'), bar = el('div', left < 30 ? 'bar low' : 'bar'), fill = el('i');
-    fill.style.width = `${left}%`;
+    fill.style.width = `${left ?? 0}%`;
     bar.append(fill);
-    li.append(el('span', 'soft', name), bar, el('span', '', `${left}%`));
+    li.append(el('span', 'soft', name), bar, el('span', '', left == null ? '—' : `${left}%`));
     return li;
   }));
 }
@@ -128,6 +159,7 @@ async function film() {
 
 async function show(data) {
   if (!data) return;
+  shown = data;
   render(data);
   if (view === 'hidden' && !ticking) {
     // Start from behind the current edge, which may have changed while hidden.
@@ -145,6 +177,8 @@ async function show(data) {
   film();
 }
 
+// Times move on even when nothing else changes.
+setInterval(() => { if (shown && view !== 'hidden') render(shown); }, 15000);
 addEventListener('resize', () => { frameDirty = true; wake(); });
 addEventListener('contextmenu', (e) => e.preventDefault());
 await listen('view', (e) => show(e.payload));
