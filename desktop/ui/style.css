@@ -37,7 +37,7 @@ ul { list-style: none; }
 .dot.stopped { background: #e6c35c; }
 .dot.failed, .dot.lost { background: #ff6b6b; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: #ff8a3d; flex: none; }
-#panel { position: absolute; top: 0; left: 50%; width: 680px; height: 196px; margin-left: -340px; padding: 26px 32px 26px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 40px; }
+#panel { position: absolute; top: 0; left: 50%; width: 680px; height: 196px; margin-left: -340px; padding: 26px 32px 26px; display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 3fr); gap: 0 36px; }
 #panel section { display: flex; flex-direction: column; }
 #panel p { font-size: 14px; line-height: 20px; }
 #label { display: flex; align-items: center; gap: 8px; color: #ffb98a; }
@@ -55,15 +55,20 @@ h1 { font-size: 27px; line-height: 36px; font-weight: 600; margin: 8px 0 28px; w
 /* Three lines under the title need the space around it. */
 .full h1 { margin: 5px 0 13px; }
 .full #running { gap: 6px; }
-#running li span:last-child { flex: none; margin-left: auto; padding-left: 6px; }
-#running { display: grid; gap: 10px; }
+#running li > .soft { flex: none; margin-left: auto; padding-left: 6px; }
+#running { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 #running li { display: flex; align-items: center; gap: 10px; font-size: 15px; line-height: 21px; }
+.model { flex: none; color: #ccd1df; font-size: 13px; }
+/* The subagents of the row above. */
+#running .under { position: relative; padding-left: 26px; gap: 14px; overflow: hidden; }
+#running .under::before { content: ""; position: absolute; left: 7px; top: 3px; width: 8px; height: 8px; border: solid rgba(255, 255, 255, .5); border-width: 0 0 1px 1px; }
+#running .under .chip { font-weight: 400; color: #ccd1df; white-space: nowrap; }
 #running .notice { display: block; color: #f0d891; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #running .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
 .heads { display: flex; justify-content: space-between; }
 #quota { display: grid; gap: 11px; margin-top: 11px; }
 #quota.dense { gap: 4px; margin-top: 8px; }
-#quota li { display: grid; grid-template-columns: 34px 1fr 36px 54px; align-items: center; gap: 10px; font-size: 14px; line-height: 20px; }
+#quota li { display: grid; grid-template-columns: 34px 1fr 36px 48px; align-items: center; gap: 10px; font-size: 14px; line-height: 20px; }
 #quota .left { text-align: right; font-weight: 600; }
 #quota .time { text-align: right; white-space: nowrap; }
 /* Not refreshed for a while: says how old it is instead of when it resets. */

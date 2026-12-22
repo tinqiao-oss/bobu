@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 
-from glancery import feed, live, proc, quota, store
+from glancery import feed, live, proc, quota, store, transcript
 from support import LocalCase
 
 NOW = 1_800_000_000
@@ -247,7 +247,7 @@ class GrokSessions(Cases):
     def test_states_and_times(self):
         start = "turn_started", 60
         ended = {"outcome": "completed"}
-        self.session("run", start, *self.ASK, *self.ANSWER, generated_title="Fix it")
+        self.session("run", start, *self.ASK, *self.ANSWER, generated_title="Fix it", current_model_id="grok-4.7")
         self.session("ask", start, *self.ASK)
         self.session("both", start, *self.ASK, *self.ASK, *self.ANSWER)
         self.session("question", start, *self.QUESTION)
@@ -262,6 +262,7 @@ class GrokSessions(Cases):
             "run": ("running", 60), "ask": ("waiting", 10), "both": ("waiting", 10), "question": ("waiting", 10),
             "answered": ("running", 60), "done": ("done", 10), "again": ("running", 5), "error": ("stopped", 10)})
         self.assertEqual((rows["run"]["title"], rows["ask"]["title"]), ("Fix it", "Grok · site"))
+        self.assertEqual(rows["run"]["model"], "Grok 4.7")
 
     def test_only_open_interactive_sessions(self):
         self.session("dead", ("turn_started", 60), pid=2**31 - 5)
@@ -391,6 +392,11 @@ class Grok2Sessions(Cases):
         self.tool("Task", call="x")
         self.tool("Task", call="y")
         self.assertEqual(self.row(), ("running", 60, 2))
+        self.daemon('task-tool: Subagent model resolved {"toolId":"y","modelId":"grok-4.7-build-fast"}')
+        (self.host / "sessions/a/grok-session-model").write_text("grok-4.7\n", encoding="utf-8")
+        with patch("glancery.proc.process_started_at", lambda pid: NOW - 100):
+            found = next(self.reader.rows(NOW))
+        self.assertEqual((found["model"], [sub.get("model") for sub in found["subs"]]), ("Grok 4.7", [None, "Grok 4.7 Build Fast"]))
         self.tool("Task", "success", call="x")
         self.assertEqual(self.row(), ("running", 60, 1))
 
@@ -483,6 +489,78 @@ class Subagents(Cases):
         finally:
             child.communicate(b"\n")
         self.assertEqual(proc.ancestors(2**31 - 5), [])
+
+
+class Models(Cases):
+    def test_names(self):
+        for value, name in {"claude-opus-5-6": "Opus 5.6", "claude-haiku-5-5-20260901": "Haiku 5.5", "claude-sonnet-5-6[1m]": "Sonnet 5.6",
+                            "haiku": "Haiku", "gpt-6.3-astra": "GPT 6.3 Astra", "gpt-5.1-codex-max": "GPT 5.1 Codex Max", "x-ai/grok-4.7": "Grok 4.7",
+                            "<synthetic>": None, "": None, None: None, 5: None}.items():
+            self.assertEqual(transcript.model_name(value), name)
+        for value, name in {"claude-opus-5-5-high": "Opus 5.5", "gemini-4-neon": "Gemini 4 Neon", "gemini-4-neon-t": "Gemini 4 Neon",
+                            "gemini-4-hydrogen-tiered-high": "Gemini 4 Hydrogen"}.items():
+            self.assertEqual(transcript.model_name(value, effort=True), name)
+
+    def test_claude_and_its_subagents(self):
+        folder = self.home / ".claude/projects/site"
+        for name, model in (("a", "claude-haiku-5-5"), ("b", None)):
+            store.atomic_json(folder / f"s1/subagents/agent-{name}.meta.json", {"description": name, "model": "sonnet"})
+            if model:
+                line = {"type": "assistant", "isSidechain": True, "message": {"model": model}}
+                (folder / f"s1/subagents/agent-{name}.jsonl").write_text(json.dumps(line) + "\n", encoding="utf-8")
+            for file in (folder / "s1/subagents").iterdir():
+                os.utime(file, (NOW - 5, NOW - 5))
+        lines = [{"type": "assistant", "message": {"model": model}} for model in ("claude-sonnet-5-6", "claude-opus-5-6", "<synthetic>")]
+        (folder / "s1.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+        store.atomic_json(self.home / ".claude/sessions/1.json", {
+            "pid": os.getpid(), "sessionId": "s1", "status": "busy", "statusUpdatedAt": NOW * 1000})
+        found = next(live.Claude().rows(NOW))
+        self.assertEqual(found["model"], "Opus 5.6")
+        self.assertEqual([sub["model"] for sub in found["subs"]], ["Haiku 5.5", "Sonnet"])
+
+    def test_codex_also_before_the_tail(self):
+        folder = self.home / time.strftime(".codex/sessions/%Y/%m/%d", time.localtime(NOW))
+        folder.mkdir(parents=True)
+        for pad in (0, live.TAIL):
+            with self.subTest(pad=pad):
+                lines = [{"type": "session_meta", "payload": {"id": "x", "source": "vscode"}},
+                         {"timestamp": iso(NOW - 9), "type": "turn_context", "payload": {"model": "gpt-6.3-astra"}},
+                         {"timestamp": iso(NOW - 9), "type": "noise", "payload": {"text": "x" * pad}},
+                         {"timestamp": iso(NOW - 8), "type": "event_msg", "payload": {"type": "task_started"}}]
+                (folder / "rollout-1.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+                self.assertEqual(next(live.Codex().rows(NOW))["model"], "GPT 6.3 Astra")
+
+    def test_antigravity(self):
+        def part(number, data):
+            size = len(data)
+            return bytes([number << 3 & 127 | 130, number >> 4]) + bytes([size & 127 | 128, size >> 7]) + data
+
+        path = self.home / "a.db"
+        database = sqlite3.connect(path)
+        database.execute("CREATE TABLE gen_metadata (idx, data)")
+        reader = live.Antigravity()
+        self.assertIsNone(reader.model(path))
+        for idx, name in enumerate(("gemini-4-neon", "claude-opus-5-5-high")):
+            data = b"\x10\x05" + part(1, b"\x08\x96\x01" + part(3, b"x" * 300) + part(19, name.encode()) + part(21, b"Shown"))
+            database.execute("DELETE FROM gen_metadata")
+            database.execute("INSERT INTO gen_metadata VALUES (?, ?)", (idx, data))
+            database.commit()
+            self.assertEqual(reader.model(path), ("Gemini 4 Neon", "Opus 5.5")[idx])
+        for broken in (b"\x0a\xff", b"text", None):
+            database.execute("INSERT INTO gen_metadata VALUES (9, ?)", (broken,))
+            database.commit()
+            live.Antigravity().model(path)
+        database.close()
+
+    def test_a_reported_run_takes_it_from_its_session(self):
+        reader = live.Live()
+        started = proc.process_started_at(os.getpid())
+        store.atomic_json(self.root / "runs/r.json", {"title": "Review", "by": "GPT", "pid": os.getpid(), "started": started + 1, "session": "x"})
+        done = live.row("codex", "x", "", "running", NOW, model="GPT 6.3 Astra")
+        reader.sources = [reader.runs, type("Fake", (), {"rows": lambda self, now: [dict(done)]})()]
+        with patch("glancery.proc.ancestors", return_value=[]):
+            found, = reader.rows(started + 5)
+        self.assertEqual((found["id"], found["model"], "session" in found), ("run:r", "GPT 6.3 Astra", False))
 
 
 class UnknownFormats(Cases):

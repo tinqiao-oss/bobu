@@ -36,9 +36,18 @@ ODD_FOR = 60
 TAIL = 1024 * 1024
 
 
-def row(source, session, title, state, since, subs=()):
+def row(source, session, title, state, since, subs=(), model=None):
+    """subs are (title, model) of each running subagent."""
     found = {"id": f"{source}:{session}", "source": source, "title": title, "state": state, "since": int(since)}
-    return {**found, "subs": [{"source": source, "title": t} for t in subs]} if subs else found
+    if model:
+        found["model"] = model
+    if subs:
+        found["subs"] = [{"source": source, "title": t, **({"model": m} if m else {})} for t, m in subs]
+    return found
+
+
+def in_order(subs):
+    return sorted(subs, key=lambda sub: (sub[0], sub[1] or ""))
 
 
 def untitled(name, cwd):
@@ -101,8 +110,9 @@ class Claude:
                 # It is written again if the subagent is resumed.
                 self.finished[path] = changed
             elif now - active < SILENT:
-                found.append(clean(data.get("description")) or clean(data.get("agentType")) or "")
-        return sorted(found)
+                model = transcript.claude(log).get("submodel") or transcript.model_name(data.get("model"))
+                found.append((clean(data.get("description")) or clean(data.get("agentType")) or "", model))
+        return in_order(found)
 
     def transcript(self, session):
         if session not in self.paths:
@@ -144,7 +154,7 @@ class Claude:
             if state == "done" and info.get("interrupted"):
                 state = "idle"
             title = info.get("title") or clean(data.get("name")) or untitled("Claude", data.get("cwd"))
-            yield row("claude", session, title, state, changed, self.subagents(session, now))
+            yield row("claude", session, title, state, changed, self.subagents(session, now), info.get("model"))
 
 
 def same_process(started, recorded):
@@ -157,14 +167,14 @@ def same_process(started, recorded):
 class Rollout:
     """One Codex session file, read forward as it grows."""
 
-    MARKS = (b'"task_started"', b'"task_complete"', b'"turn_aborted"', b'"rate_limits"')
+    MARKS = (b'"task_started"', b'"task_complete"', b'"turn_aborted"', b'"turn_context"', b'"rate_limits"')
 
     def __init__(self, path):
         self.path = path
         self.offset = None
         self.meta = {}
-        self.turn = self.started = self.active = self.week = None
-        self.grown = self.failed = False
+        self.turn = self.started = self.active = self.week = self.model = None
+        self.grown = self.failed = self.searched = False
 
     def update(self):
         # Windows reports an old size and time for files that are still open, so measure by seeking.
@@ -197,9 +207,22 @@ class Rollout:
                 active = self.active
                 stream.seek(0)
                 for line in stream:
-                    if any(mark in line for mark in self.MARKS[:3]):
+                    if any(mark in line for mark in self.MARKS[:4]):
                         self.observe(line)
                 self.active = active
+
+    def named(self):
+        """The model. In a long turn it was written before the tail."""
+        if not self.model and not self.searched:
+            self.searched = True
+            try:
+                with open_shared(self.path) as stream:
+                    for line in stream:
+                        if b'"turn_context"' in line[:200]:
+                            self.observe(line)
+            except OSError:
+                pass
+        return self.model
 
     @staticmethod
     def stamp(line):
@@ -215,6 +238,8 @@ class Rollout:
             kind, stamp = payload.get("type"), seconds(data.get("timestamp"))
         except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
             return
+        if data.get("type") == "turn_context":
+            self.model = transcript.model_name(payload.get("model")) or self.model
         if data.get("type") != "event_msg" or not stamp:
             return
         if kind in ("task_started", "task_complete", "turn_aborted"):
@@ -279,7 +304,7 @@ class Codex:
             source, parent = item.meta.get("source"), item.meta.get("parent_thread_id")
             if (parent and isinstance(source, dict) and "thread_spawn" in str(source.get("subagent"))
                     and item.turn == "task_started" and item.active and now - item.active < SILENT):
-                subs.setdefault(parent, []).append(clean(item.meta.get("agent_nickname")) or "")
+                subs.setdefault(parent, []).append((clean(item.meta.get("agent_nickname")) or "", item.named()))
         for item in self.files.values():
             source, session = item.meta.get("source"), clean(item.meta.get("id"))
             # Subagents and automatic reviews carry an object here.
@@ -293,7 +318,38 @@ class Codex:
                 continue
             title = transcript.codex_title(self.root, session)
             yield row("codex", session, title or untitled("Codex", item.meta.get("cwd")), state, since,
-                      sorted(subs.get(session, ())))
+                      in_order(subs.get(session, ())), item.named())
+
+
+def field(data, wanted):
+    """The first text or message with this number in a protobuf message, or b""."""
+    at = 0
+
+    def varint():
+        nonlocal at
+        value = shift = 0
+        while True:
+            byte = data[at]
+            at += 1
+            value |= (byte & 127) << shift
+            shift += 7
+            if byte < 128:
+                return value
+
+    while at < len(data):
+        key = varint()
+        if key & 7 == 2:
+            size = varint()
+            if key >> 3 == wanted:
+                return data[at:at + size]
+            at += size
+        elif key & 7 == 0:
+            varint()
+        elif key & 7 in (1, 5):
+            at += 8 if key & 7 == 1 else 4
+        else:
+            break
+    return b""
 
 
 class Antigravity:
@@ -303,6 +359,28 @@ class Antigravity:
     name, odd = "antigravity", False
     QUERY = ("SELECT conversation_id, title, workspace_uris, source, last_modified_time, last_user_input_time, not_fully_idle, "
              "parent_conversation_id, agent_name FROM conversation_summaries WHERE last_modified_time > ?")
+
+    def __init__(self):
+        self.models = {}
+
+    def model(self, path):
+        """The model of the last answer. Generations are protobuf: field 1 holds the request, and its field 19 the model."""
+        old = self.models.get(path, (None, None))
+        try:
+            database = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.2)
+            try:
+                last = database.execute("SELECT max(idx) FROM gen_metadata").fetchone()[0]
+                if last is not None and last != old[0]:
+                    # Some hold the whole conversation, so take the smallest of the last few.
+                    data = database.execute("SELECT data FROM (SELECT data FROM gen_metadata ORDER BY idx DESC LIMIT 3) "
+                                            "ORDER BY length(data) LIMIT 1").fetchone()[0]
+                    name = transcript.model_name(field(field(data, 1), 19).decode("utf-8", "replace"), effort=True)
+                    old = self.models[path] = last, name or old[1]
+            finally:
+                database.close()
+        except (sqlite3.Error, TypeError, AttributeError, IndexError):
+            pass
+        return old[1]
 
     def state(self, path, busy):
         steps = []
@@ -360,7 +438,8 @@ class Antigravity:
                     self.odd = True
                 if parent:
                     if modified and (busy or now - modified < SUBAGENT_QUIET):
-                        subs.setdefault(parent, {})[session] = clean(title) or clean(agent) or ""
+                        subs.setdefault(parent, {})[session] = (clean(title) or clean(agent) or "",
+                                                                self.model(path.parent / "conversations" / f"{session}.db"))
                     continue
                 if clean(session) and modified and (session not in found or modified > found[session][0]):
                     headless = "CLI" in str(source) or (session in found and found[session][3])
@@ -368,12 +447,13 @@ class Antigravity:
         for session, (modified, asked, title, headless, busy, folder) in found.items():
             if not busy and headless:
                 continue
-            state = self.state(folder / "conversations" / f"{session}.db", busy)
+            path = folder / "conversations" / f"{session}.db"
+            state = self.state(path, busy)
             if state in ("done", "stopped") and now - modified >= DONE_FOR:
                 continue
             since = asked if state == "running" and asked and asked > now - 86400 * 7 else modified
             yield row("antigravity", session, title, state, since,
-                      sorted(subs.get(session, {}).values()))
+                      in_order(subs.get(session, {}).values()), self.model(path))
 
 
 class Log:
@@ -426,6 +506,7 @@ class Grok1(Turn):
     def update(self):
         self.summary = read_json(self.folder / "summary.json") or {}
         self.title = clean(self.summary.get("generated_title")) or clean(self.summary.get("session_summary"))
+        self.model = transcript.model_name(self.summary.get("current_model_id"))
         try:
             lines = self.log.lines()
         except OSError:
@@ -467,16 +548,20 @@ class Grok2(Turn):
 
     # These are over at once, unless they wait for approval.
     QUICK = ("Write", "StrReplace", "Delete", "EditNotebook", "SwitchMode", "CreatePlan")
-    MARKS = (b"nal.tool_call.", b"requesting shell approval", b"approval gate allowed", b"Turn terminal")
+    MARKS = (b"nal.tool_call.", b"requesting shell approval", b"approval gate allowed", b"Turn terminal", b"Subagent model")
 
     def __init__(self, folder, turns, pid):
         super().__init__()
         self.folder, self.turns = folder, turns
         path = next(folder.parent.parent.glob(f"daemon-logs/daemon-{pid}-*.log"), None)
-        self.log, self.calls, self.approvals = path and Log(path), {}, {}
+        self.log, self.calls, self.approvals, self.models = path and Log(path), {}, {}, {}
 
     def update(self):
         self.title = clean((read_json(self.folder / "meta.json") or {}).get("title"))
+        try:
+            self.model = transcript.model_name((self.folder / "grok-session-model").read_text(encoding="utf-8")[:99].strip())
+        except (OSError, ValueError):
+            self.model = None
         turn = self.turns.get(self.folder.name) or Turn()
         self.state, self.started, self.active = turn.state, turn.started, turn.active
         try:
@@ -495,19 +580,21 @@ class Grok2(Turn):
         elif b"nal.tool_call." in line:
             self.calls.pop(call, None)
             self.approvals.pop(call, None)
+        elif b"Subagent model" in line:
+            self.models[data.get("toolId")] = transcript.model_name(data.get("modelId"))
         elif b"requesting" in line:
             self.approvals[call] = self.log.at
         elif b"allowed" in line:
             self.approvals.pop(call, None)
         elif data.get("sessionId") == self.folder.name:
-            self.calls, self.approvals = {}, {}
+            self.calls, self.approvals, self.models = {}, {}, {}
 
     def waiting(self, now):
         since = [at for name, at in self.calls.values() if name == "AskQuestion" or name in self.QUICK and now - at >= 3]
         return min([*since, *self.approvals.values()], default=None)
 
     def subagents(self):
-        return sum(name == "Task" for name, _ in self.calls.values())
+        return [("", self.models.get(call)) for call, (name, _) in self.calls.items() if name == "Task"]
 
     def hidden(self):
         return False
@@ -574,9 +661,9 @@ class Grok:
 
     def subagents(self, found, now):
         if isinstance(found, Grok2):
-            return [""] * found.subagents()
+            return in_order(found.subagents())
         subs = [self.session(path.name) for path in found.folder.glob("subagents/*")]
-        return sorted(sub.title or "" for sub in subs if sub and sub.state == "started" and now - sub.active < SILENT)
+        return in_order((sub.title or "", sub.model) for sub in subs if sub and sub.state == "started" and now - sub.active < SILENT)
 
     def rows(self, now):
         path = self.root / "active_sessions.json"
@@ -610,7 +697,8 @@ class Grok:
                 state, since = "done" if found.state == "ended" else "stopped", found.active
             else:
                 state, since = "idle", found.active
-            yield row("grok", session, found.title or untitled("Grok", data.get("cwd")), state, since, self.subagents(found, now))
+            yield row("grok", session, found.title or untitled("Grok", data.get("cwd")), state, since,
+                      self.subagents(found, now), found.model)
 
 
 class Runs:
@@ -651,7 +739,8 @@ class Runs:
             if state != "failed":
                 self.hide(data, state == "running" or now - since < SILENT)
             if state == "running" or now - since < DONE_FOR:
-                yield {**row("run", name, clean(data.get("title")) or "", state, since), "by": clean(data.get("by")) or ""}
+                yield {**row("run", name, clean(data.get("title")) or "", state, since, model=clean(data.get("model"))),
+                       "by": clean(data.get("by")) or "", "session": data.get("session")}
 
     def hide(self, data, wanted):
         # Later on, somebody may have resumed that session by hand.
@@ -695,7 +784,8 @@ class Live:
     def nest(self, rows):
         for run in [r for r in rows if r["source"] == "run" and r["state"] == "running"]:
             if parent := self.caller(run, rows):
-                parent.setdefault("subs", []).append({"source": "run", "title": run["title"], "by": run["by"]})
+                parent.setdefault("subs", []).append({"source": "run", "title": run["title"], "by": run["by"],
+                                                    **({"model": run["model"]} if "model" in run else {})})
                 rows.remove(run)
         for r in rows:
             if r.get("subs") and r["state"] in ("idle", "done", "stopped"):
@@ -718,6 +808,11 @@ class Live:
                 self.odd.setdefault(name, now)
             else:
                 self.odd.pop(name, None)
+        models = {r["id"].partition(":")[2]: r["model"] for r in rows if r.get("model")}
+        for r in rows:
+            # The session that does the work knows its model.
+            if model := models.get(r.pop("session", None)):
+                r.setdefault("model", model)
         rows = [r for r in rows if r["id"].partition(":")[2] not in self.runs.sessions]
         rows = self.nest(rows)
         order = ("waiting", "failed", "lost", "done", "stopped", "running")

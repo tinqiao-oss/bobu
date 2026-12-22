@@ -1,14 +1,30 @@
-"""Read session titles, and whether Claude was interrupted, from the agents' own files.
+"""Read titles, models and whether Claude was interrupted from the agents' own files.
 
 The formats are undocumented, so anything unexpected yields nothing.
 """
 
 import json
+import re
 from pathlib import Path
 
 from .store import clean, open_shared
 
 _CACHE = {}
+_EFFORT = re.compile(r"(-(t|tiered))?(-(minimal|low|medium|high|xhigh|max))?$")
+_UPPER = ("gpt", "glm")
+
+
+def model_name(value, effort=False):
+    """"claude-opus-5-6" as "Opus 5.6". With effort, the id may end with a tier and an effort that are not part of the name."""
+    value = clean(value)
+    if not value or value.startswith("<"):
+        return None
+    value = re.sub(r"(-20\d{6}|\[[^]]*\])+$", "", value.rpartition("/")[2])
+    if effort:
+        value = _EFFORT.sub("", value)
+    value = re.sub(r"(?<=-)(\d{1,2})-(\d{1,2})(?=-|$)", r"\1.\2", value.removeprefix("claude-"))
+    words = [w.upper() if w in _UPPER else w[:1].upper() + w[1:] for w in value.split("-") if w]
+    return " ".join(words)[:40] or None
 
 
 def _tail(path, limit):
@@ -34,8 +50,12 @@ def _claude(path):
             info["title"], named = clean(row["customTitle"]), True
         elif kind == "ai-title" and not named and clean(row.get("aiTitle")):
             info["title"] = clean(row["aiTitle"])
-        elif kind in ("user", "assistant") and not row.get("isSidechain"):
+        elif kind in ("user", "assistant"):
             message = row.get("message")
+            if kind == "assistant" and isinstance(message, dict) and (model := model_name(message.get("model"))):
+                info["submodel" if row.get("isSidechain") else "model"] = model
+            if row.get("isSidechain"):
+                continue
             content = message.get("content") if isinstance(message, dict) else None
             first = content[0] if isinstance(content, list) and content else None
             text = first.get("text") if isinstance(first, dict) else None
@@ -55,9 +75,10 @@ def _cached(reader, path):
         old = _CACHE.get(path)
         if not old or old[0] != stamp:
             value = reader(path)
-            # A single huge record can push the title out of the tail.
-            if old and "title" in old[1] and "title" not in value:
-                value["title"] = old[1]["title"]
+            # A single huge record can push them out of the tail.
+            for key in ("title", "model", "submodel"):
+                if old and key in old[1]:
+                    value.setdefault(key, old[1][key])
             if len(_CACHE) > 500:
                 _CACHE.clear()
             old = _CACHE[path] = (stamp, value)
@@ -67,7 +88,7 @@ def _cached(reader, path):
 
 
 def claude(path):
-    """Any of title and interrupted for one Claude Code transcript."""
+    """Any of title, model, submodel (of a subagent) and interrupted for one Claude Code transcript."""
     return _cached(_claude, Path(path))
 
 

@@ -30,7 +30,8 @@ glancery status
 
 ```json
 {"agents": ["claude", "codex"],
- "rows": [{"id": "claude:…", "source": "claude", "title": "Fix the build", "state": "running", "since": 1800000000}],
+ "rows": [{"id": "claude:…", "source": "claude", "title": "Fix the build", "state": "running", "since": 1800000000,
+           "model": "Opus 5.6"}],
  "quota": {"claude": {"left": 87.5, "resets": 1800400000, "at": 1799999940}},
  "unreadable": {"state": [], "quota": []}}
 ```
@@ -39,7 +40,7 @@ glancery status
 
 A state is `running`, `waiting`, `done` or `stopped`, or for [reported runs](#report-your-own-runs) `running`, `failed` or `lost`. Finished and failed ones are listed for ten minutes.
 
-A row with running subagents lists them as `subs`, each with a `source` and a `title`. A reported run is listed there too, under the session that started it, which is found through its parent processes. Antigravity and Codex serve several conversations from one process, so there it goes to the one that was active last. Finished subagents disappear.
+A row with running subagents lists them as `subs`, each with a `source` and a `title`. Both a row and a subagent carry a `model` when it is known: the one of the last answer or the one chosen for the session. A reported run is listed there too, under the session that started it, which is found through its parent processes. Antigravity and Codex serve several conversations from one process, so there it goes to the one that was active last. Finished subagents disappear.
 
 ## Where the state comes from
 
@@ -59,7 +60,7 @@ A script that starts agents or other long jobs can show up too. It writes one sm
  "session": "01a29c48-…", "ended": 1800000300, "ok": false}
 ```
 
-`title`, `pid` and `started` (Unix time) are enough to begin with. `ended` and `ok` close the run. A failed one shows as `failed`, a successful one disappears. If the process is gone and there is no `ended`, the run shows as `lost`. `session` names the Codex or Antigravity session that does the work, so that it is not listed a second time. The script removes its old files itself.
+`title`, `pid` and `started` (Unix time) are enough to begin with. `ended` and `ok` close the run. A failed one shows as `failed`, a successful one disappears. If the process is gone and there is no `ended`, the run shows as `lost`. `session` names the Codex or Antigravity session that does the work, so that it is not listed a second time and the run shows its model. For other sessions, `model` can name it. The script removes its old files itself.
 
 ## Quotas
 

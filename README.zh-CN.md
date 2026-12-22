@@ -30,7 +30,8 @@ glancery status
 
 ```json
 {"agents": ["claude", "codex"],
- "rows": [{"id": "claude:…", "source": "claude", "title": "修复构建", "state": "running", "since": 1800000000}],
+ "rows": [{"id": "claude:…", "source": "claude", "title": "修复构建", "state": "running", "since": 1800000000,
+           "model": "Opus 5.6"}],
  "quota": {"claude": {"left": 87.5, "resets": 1800400000, "at": 1799999940}},
  "unreadable": {"state": [], "quota": []}}
 ```
@@ -39,7 +40,7 @@ glancery status
 
 `state` 有四种：`running` 在跑，`waiting` 在等你，`done` 刚做完（保留十分钟），`stopped` 停下了。[自己上报的任务](#上报自己的任务)另有 `failed` 失败和 `lost` 中途断了，同样保留十分钟。
 
-有子智能体在跑的一行会用 `subs` 列出它们，各有 `source` 和 `title`。上报的任务也列在启动它的会话下面，靠父进程查出是谁启动的。Antigravity 和 Codex 用一个进程服务多个对话，这时算给最近活动的那个。做完的子智能体直接消失。
+有子智能体在跑的一行会用 `subs` 列出它们，各有 `source` 和 `title`。知道型号时，任务和子智能体都带 `model`：最近一次回答用的，或会话选定的。上报的任务也列在启动它的会话下面，靠父进程查出是谁启动的。Antigravity 和 Codex 用一个进程服务多个对话，这时算给最近活动的那个。做完的子智能体直接消失。
 
 ## 状态从哪来
 
@@ -59,7 +60,7 @@ glancery status
  "session": "01a29c48-…", "ended": 1800000300, "ok": false}
 ```
 
-开始时写 `title`、`pid` 和 `started`（Unix 时间）就够，结束时补上 `ended` 和 `ok`。失败的显示为 `failed`，成功的直接消失。进程没了却没有 `ended`，显示为 `lost`。`session` 填实际干活的 Codex 或 Antigravity 会话编号，避免同一件事列两次。旧文件由脚本自己清理。
+开始时写 `title`、`pid` 和 `started`（Unix 时间）就够，结束时补上 `ended` 和 `ok`。失败的显示为 `failed`，成功的直接消失。进程没了却没有 `ended`，显示为 `lost`。`session` 填实际干活的 Codex 或 Antigravity 会话编号，避免同一件事列两次，型号也从那里取。其他会话可以自己写 `model`。旧文件由脚本自己清理。
 
 ## 额度
 

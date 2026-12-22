@@ -92,21 +92,34 @@ function logo(agent) {
   return img;
 }
 
-// Running subagents of these rows: the logo of who does the work, and how many.
-function chips(rows) {
-  const count = new Map();
-  for (const sub of rows.flatMap((r) => r.subs ?? [])) count.set(agentOf(sub), (count.get(agentOf(sub)) ?? 0) + 1);
-  return [...count].map(([agent, n]) => {
+// Running subagents of these rows: the logo of who does the work, and how many; or also the
+// model, or how a reported run calls itself.
+function chips(rows, names = false) {
+  const groups = new Map();
+  for (const sub of rows.flatMap((r) => r.subs ?? [])) {
+    const agent = agentOf(sub), name = names ? sub.model ?? sub.by ?? '' : '', key = `${agent} ${name}`;
+    groups.set(key, { agent, name, n: (groups.get(key)?.n ?? 0) + 1 });
+  }
+  return [...groups.values()].map(({ agent, name, n }) => {
     const chip = el('span', 'chip');
-    chip.append(agent ? logo(agent) : el('i', 'dot other'), `${n}`);
+    chip.append(agent ? logo(agent) : el('i', 'dot other'), !name ? `${n}` : n > 1 ? `${name} ×${n}` : name);
     return chip;
   });
 }
 
-function line(row) {
+function line(row, detailed) {
   const li = el('li'), agent = agentOf(row), running = row.state === 'running';
-  li.append(agent ? logo(agent) : el('i'), el('span', 'name', [row.by, row.title].filter(Boolean).join(' · ')), ...chips([row]),
-    el('span', `soft ${row.state}`, running ? ago(row.since) : t.states[row.state]));
+  li.append(agent ? logo(agent) : el('i'), el('span', 'name', [row.by, row.title].filter(Boolean).join(' · ')));
+  if (row.model) li.append(el('span', 'model', row.model));
+  if (!detailed) li.append(...chips([row]));
+  li.append(el('span', `soft ${row.state}`, running ? ago(row.since) : t.states[row.state]));
+  return li;
+}
+
+// The subagents of the row above, by model.
+function under(row) {
+  const li = el('li', 'under');
+  li.append(...chips([row], true));
   return li;
 }
 
@@ -213,15 +226,23 @@ function render({ edge, data, lang }) {
   const who = top && agentOf(top);
   label.replaceChildren(...(top ? [who ? logo(who) : el('i', `dot ${state}`)] : []), !data ? t.noData
     : top ? `${top.by || (who ? '' : t.task)} ${t.states[state]} · ${ago(top.since)}` : running.length ? t.running : t.idle);
-  if (top) label.append(...chips([top]));
   $('title').textContent = !data ? t.offline : top ? top.title
     : running.length ? t.tasks(running.length) : used.length ? t.none : t.noAgents;
 
   const rest = rows.filter((r) => r !== top);
   const note = notice(data?.unreadable), lines = 3 - note.length;
   const fits = rest.length > lines ? lines - 1 : lines;
-  $('panel').classList.toggle('full', rest.length + note.length > 2);
-  const items = rest.slice(0, fits).map(line);
+  // Lines that are left name the subagents, the first rows first.
+  let free = lines - rest.length;
+  const detailed = (row) => row.subs?.length && free > 0 && free-- > 0;
+  const items = [];
+  if (top) {
+    if (top.model) label.append(el('span', 'model', top.model));
+    if (detailed(top)) items.push(under(top));
+    else label.append(...chips([top]));
+  }
+  for (const row of rest.slice(0, fits)) items.push(...(detailed(row) ? [line(row, true), under(row)] : [line(row)]));
+  $('panel').classList.toggle('full', items.length + (rest.length > fits) + note.length > 2);
   if (rest.length > fits) {
     const more = el('li');
     more.append(el('span', 'more', t.more(rest.length - fits)));
