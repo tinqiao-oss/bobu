@@ -42,12 +42,12 @@ let ticking = false;
 let shown = null;
 let fitted = 0;
 
-// Name, logo and how the `by` of a reported run mentions it.
+// Name, logo, how the `by` of a reported run mentions it, and what the logo already says of a model.
 const AGENTS = {
   claude: ['Claude', 'claude', /claude/i],
-  codex: ['Codex', 'openai', /codex|gpt/i],
-  antigravity: ['Antigravity', 'antigravity', /gemini|antigravity/i],
-  grok: ['Grok', 'grok', /grok/i],
+  codex: ['Codex', 'openai', /codex|gpt/i, /^GPT /],
+  antigravity: ['Antigravity', 'antigravity', /gemini|antigravity/i, /^Gemini (\d[\d.]* )?/],
+  grok: ['Grok', 'grok', /grok/i, /^Grok /],
 };
 const POOLS = [['claude', 'claude'], ['codex', 'codex'], ['antigravity', 'antigravity'], ['antigravity_claude', 'claude'], ['grok', 'grok']];
 const WEEK = 7 * 86400;
@@ -92,12 +92,17 @@ function logo(agent) {
   return img;
 }
 
+// The model as it is written next to the logo: "6.3 Astra", "Neon", "4.7", "Opus 5.6".
+function modelOf(row) {
+  return row.model?.replace(AGENTS[agentOf(row)]?.[3] ?? '', '');
+}
+
 // Running subagents of these rows: the logo of who does the work, and how many; or also the
 // model, or how a reported run calls itself.
 function chips(rows, names = false) {
   const groups = new Map();
   for (const sub of rows.flatMap((r) => r.subs ?? [])) {
-    const agent = agentOf(sub), name = names ? sub.model ?? sub.by ?? '' : '', key = `${agent} ${name}`;
+    const agent = agentOf(sub), name = names ? modelOf(sub) ?? sub.by ?? '' : '', key = `${agent} ${name}`;
     groups.set(key, { agent, name, n: (groups.get(key)?.n ?? 0) + 1 });
   }
   return [...groups.values()].map(({ agent, name, n }) => {
@@ -110,7 +115,7 @@ function chips(rows, names = false) {
 function line(row, detailed) {
   const li = el('li'), agent = agentOf(row), running = row.state === 'running';
   li.append(agent ? logo(agent) : el('i'), el('span', 'name', [row.by, row.title].filter(Boolean).join(' · ')));
-  if (row.model) li.append(el('span', 'model', row.model));
+  if (row.model) li.append(el('span', 'model', modelOf(row)));
   if (!detailed) li.append(...chips([row]));
   li.append(el('span', `soft ${row.state}`, running ? ago(row.since) : t.states[row.state]));
   return li;
@@ -237,7 +242,7 @@ function render({ edge, data, lang }) {
   const detailed = (row) => row.subs?.length && free > 0 && free-- > 0;
   const items = [];
   if (top) {
-    if (top.model) label.append(el('span', 'model', top.model));
+    if (top.model) label.append(el('span', 'model', modelOf(top)));
     if (detailed(top)) items.push(under(top));
     else label.append(...chips([top]));
   }

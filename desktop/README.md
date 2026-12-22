@@ -36,6 +36,7 @@ an agent's state or quota can no longer be read, usually because an update chang
   - A reported run is shown next to the agent that started it. If that is unknown, it counts for the agent that its `by` names,
     such as `Review · GPT`; without one it appears only in the open panel.
 - The open panel names the model of each task, and of its subagents while there is a free line. Otherwise it only counts them.
+  It leaves out what the logo says already: `6.3 Astra`, `Neon`.
 - It hides from full-screen windows and does not open while a mouse button is held.
 - An agent that was never used on this computer is left out.
 - The tray menu starts it with Windows, switches between English and Chinese, moves it back to the top and quits.
