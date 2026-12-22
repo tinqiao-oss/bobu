@@ -161,7 +161,6 @@ function render({ edge, data }) {
   const running = rows.filter((r) => r.state === 'running');
   const top = rows.find((r) => r.state !== 'running');
   const state = top?.state ?? 'calm';
-  const count = `${running.length} 个在跑`;
 
   const tall = edge === 'left' || edge === 'right', agents = $('agents');
   $('pill').className = tall ? 'tall' : '';
@@ -173,9 +172,10 @@ function render({ edge, data }) {
   label.className = state;
   const who = top && agentOf(top);
   label.replaceChildren(...(top ? [who ? logo(who) : el('i', `dot ${state}`)] : []), !data ? '没有数据'
-    : top ? `${top.by || (who ? '' : '任务')} ${STATE[state]} · ${ago(top.since)}` : running.length ? count : '没有任务在跑');
+    : top ? `${top.by || (who ? '' : '任务')} ${STATE[state]} · ${ago(top.since)}` : running.length ? '进行中' : '空闲');
   if (top) label.append(...chips([top]));
-  $('title').textContent = !data ? '没连上 glancery' : top ? top.title : '现在没人等你';
+  $('title').textContent = !data ? '没连上 glancery' : top ? top.title
+    : running.length ? `${running.length} 个任务正在运行` : '当前没有任务';
 
   const rest = rows.filter((r) => r !== top);
   const fits = rest.length > 2 ? 1 : 2;
