@@ -46,7 +46,7 @@ A row with running subagents lists them as `subs`, each with a `source` and a `t
 - Claude Code: busy, waiting for you and idle, from `~/.claude/sessions/*.json`.
 - Codex: turn starts and ends and the weekly limit, from session files. They do not record approval prompts, so a waiting turn still shows as running.
 - Antigravity: last activity and whether something still runs, from its conversation index, and the status of the last steps, from the conversation's own database. A conversation that ended without a complete reply, for example because it was cancelled or failed, shows as stopped.
-- Grok: the open sessions, from `~/.grok/active_sessions.json`, and each turn, approval and question, from the session's `events.jsonl`. Runs with `-p` are left out.
+- Grok: the open sessions, from `~/.grok/active_sessions.json`. Grok 1 writes each turn, approval and question to the session's `events.jsonl`. For Grok 2, turns come from `~/.grok/logs/unified.jsonl`, and approvals and questions from the log of its background service. An MCP tool that waits for approval there still shows as running. Runs with `-p` are left out.
 
 None of these formats is documented, so an update to a tool may break them. `unreadable` then names the tools whose `state` files have looked unfamiliar for a minute, or whose last `quota` answer could not be understood. A value that keeps its form but changes its meaning goes unnoticed. The `at` of a quota is when it was read.
 

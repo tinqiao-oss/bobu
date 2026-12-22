@@ -311,6 +311,99 @@ class GrokSessions(Cases):
             self.assertTrue(odd())
 
 
+class Grok2Sessions(Cases):
+    """In the forms that Grok Build 2.0.25 wrote."""
+
+    def setUp(self):
+        super().setUp()
+        self.root, self.reader = self.home / ".grok", live.Grok()
+        self.host = self.root / "agent-host"
+        self.append(self.root / "logs/unified.jsonl", {"ts": iso(NOW - 500), "src": "shell", "msg": "startup"})
+
+    def append(self, path, *lines):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as stream:
+            stream.writelines((line if isinstance(line, str) else json.dumps(line)) + "\n" for line in lines)
+        os.utime(path, (NOW - 7, NOW - 7))
+
+    def session(self, sid="a"):
+        store.atomic_json(self.host / f"sessions/{sid}/meta.json", {"sessionId": sid, "title": f"Title {sid}"})
+        store.atomic_json(self.root / "active_sessions.json", [
+            {"session_id": sid, "pid": os.getpid(), "cwd": "E:\\work", "opened_at": iso(NOW - 99)[:-1] + ".581514100Z"}])
+
+    def turn(self, age, outcome=None, sid="a"):
+        self.append(self.root / "logs/unified.jsonl", {
+            "ts": iso(NOW - age), "src": "grok-pager", "sid": sid, "ctx": {"turn_id": "t", **({"outcome": outcome} if outcome else {})},
+            "msg": f"agent-host live turn {'settled' if outcome else 'started'}"})
+
+    def daemon(self, *lines):
+        self.append(self.host / f"daemon-logs/daemon-{os.getpid()}-a1e5.log", *lines)
+
+    def tool(self, name, step="start", call="c1"):
+        self.daemon("chat-inference/tool-call: nal.tool_call.%s %s" % (step, json.dumps({"harnessToolName": name, "toolCallId": call})))
+
+    def row(self, now=NOW):
+        with patch("glancery.proc.process_started_at", lambda pid: NOW - 100):
+            return next(((r["state"], now - r["since"], len(r.get("subs", ()))) for r in self.reader.rows(now) if r["state"] != "idle"), None)
+
+    def test_turns(self):
+        self.session()
+        self.assertEqual((self.row(), self.reader.odd), (None, False))
+        for age, outcome, expected in ((60, None, ("running", 60, 0)), (50, "Completed", ("done", 50, 0)), (40, None, ("running", 40, 0)),
+                                       (30, "Interrupted", None), (20, None, ("running", 20, 0)), (10, "Failed", ("stopped", 10, 0))):
+            with self.subTest(age=age):
+                self.turn(age, outcome)
+                self.assertEqual(self.row(), expected)
+        with patch("glancery.proc.process_started_at", lambda pid: NOW - 100):
+            self.assertEqual(next(self.reader.rows(NOW))["title"], "Title a")
+
+    def test_approvals_and_questions(self):
+        self.session()
+        self.turn(60)
+        running, waiting = ("running", 60, 0), ("waiting", 7, 0)
+        ask = 'permissions-service: Shell permissions: requesting shell approval {"toolCallId":"c1"}'
+        self.tool("Shell")
+        self.assertEqual(self.row(), running)
+        self.daemon(ask)
+        self.assertEqual(self.row(), waiting)
+        self.daemon('local-exec:shell-stream: Shell stream: approval gate allowed command {"toolCallId":"c1"}')
+        self.assertEqual(self.row(), running)
+        self.tool("Shell", "success")
+        for name in ("AskQuestion", "Write"):
+            self.tool(name)
+            self.assertEqual(self.row(), waiting)
+            self.tool(name, "success")
+            self.assertEqual(self.row(), running)
+        # Cut off while it waited; the next turn starts afresh.
+        self.daemon(ask, 'agent-host:storage: Turn terminal blob reads {"sessionId":"a"}')
+        self.assertEqual(self.row(), running)
+
+    def test_a_quick_tool_only_waits_when_it_takes_long(self):
+        self.session()
+        self.turn(60)
+        self.tool("Write")
+        self.assertEqual(self.row(NOW - 6)[0], "running")
+        self.assertEqual(self.row(NOW - 4)[0], "waiting")
+
+    def test_running_subagents(self):
+        self.session()
+        self.turn(60)
+        self.tool("Task", call="x")
+        self.tool("Task", call="y")
+        self.assertEqual(self.row(), ("running", 60, 2))
+        self.tool("Task", "success", call="x")
+        self.assertEqual(self.row(), ("running", 60, 1))
+
+    def test_unknown_formats(self):
+        self.session()
+        asked = self.host / "sessions/a/grok-last-active-at"
+        # Before the part of the log that is read.
+        asked.write_text(iso(NOW - 900)[:-1] + ".370222100+00:00", encoding="utf-8")
+        self.assertEqual((self.row(), self.reader.odd), (None, False))
+        asked.write_text(iso(NOW - 60)[:-1] + ".370222100+00:00", encoding="utf-8")
+        self.assertEqual((self.row(), self.reader.odd), (None, True))
+
+
 class ReportedRuns(Cases):
     def run_file(self, name, **data):
         store.atomic_json(self.root / f"runs/{name}.json", {"title": name, "by": "Review", "pid": os.getpid(), **data})

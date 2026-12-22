@@ -4,8 +4,9 @@
 - Codex writes turn starts, turn ends and its weekly limit to each session file.
 - Antigravity indexes conversations in SQLite, with their last activity and whether anything
   still runs in them. Each conversation has its own database with the status of every step.
-- Grok lists its open sessions with their process in ~/.grok/active_sessions.json and writes every
-  turn, tool and approval of a session to its events.jsonl.
+- Grok lists its open sessions with their process in ~/.grok/active_sessions.json. Version 1 writes
+  every turn, tool and approval of a session to its events.jsonl. Version 2 logs the turns of all
+  sessions in logs/unified.jsonl, and tools and approvals in the log of its background service.
 - Any other program can report its own runs with one small file each, see Runs.
 
 Subagents are not rows of their own. The row of the session that started them lists those still
@@ -60,7 +61,8 @@ class Folder:
                 continue
             stamp = info.st_mtime_ns, info.st_size
             old = self.files.get(path, (None, {}))
-            if old[0] != stamp:
+            # Two writes within one tick of the clock look the same.
+            if old[0] != stamp or abs(time.time() - info.st_mtime) < 1:
                 data = read_json(path)
                 old = (stamp, data) if data else (None, old[1])
             files[path] = old
@@ -374,44 +376,74 @@ class Antigravity:
                       sorted(subs.get(session, {}).values()))
 
 
-class Events:
-    """The event log of one Grok session, read forward as it grows."""
+class Log:
+    """New lines of a log that another program keeps open."""
 
-    # Tools that wait for an answer without asking for permission.
-    QUESTIONS = ("ask_user_question", "exit_plan_mode")
+    def __init__(self, path, tail=None):
+        self.path, self.tail, self.offset, self.at = path, tail, 0, 0
 
-    def __init__(self, path):
-        self.path = path
-        self.offset = self.pending = 0
-        self.turn = self.started = self.active = None
-        self.asking = False
-
-    def update(self):
+    def lines(self):
         with open_shared(self.path) as stream:
             size = stream.seek(0, 2)
+            self.at = os.fstat(stream.fileno()).st_mtime
             if size < self.offset:
-                self.__init__(self.path)
+                self.offset = 0
+            if not self.offset and self.tail:
+                self.offset = max(0, size - self.tail)
             stream.seek(self.offset)
             data = stream.read(size - self.offset)
         end = data.rfind(b"\n") + 1
         self.offset += end
-        for line in data[:end].splitlines():
-            try:
-                event = json.loads(line)
-                kind, stamp = event.get("type"), seconds(event.get("ts"))
-            except (ValueError, AttributeError, RecursionError):
-                continue
-            if stamp:
+        return data[:end].splitlines()
+
+
+def parsed(line):
+    try:
+        data = json.loads(line)
+        return data if isinstance(data, dict) else {}
+    except (ValueError, RecursionError):
+        return {}
+
+
+class Turn:
+    """How far a Grok session is: started, ended (done), aborted by the user or stopped."""
+
+    def __init__(self, state=None, started=None, active=None):
+        self.state, self.started, self.active = state, started, active
+
+
+class Grok1(Turn):
+    """A session of Grok 1, from its own event log."""
+
+    # Tools that wait for an answer without asking for permission.
+    QUESTIONS = ("ask_user_question", "exit_plan_mode")
+
+    def __init__(self, folder):
+        super().__init__()
+        self.folder, self.log = folder, Log(folder / "events.jsonl")
+        self.pending, self.asking = 0, False
+
+    def update(self):
+        self.summary = read_json(self.folder / "summary.json") or {}
+        self.title = clean(self.summary.get("generated_title")) or clean(self.summary.get("session_summary"))
+        try:
+            lines = self.log.lines()
+        except OSError:
+            return
+        for event in map(parsed, lines):
+            if stamp := seconds(event.get("ts")):
                 self.active = stamp
-                self.observe(kind, event, stamp)
+                self.observe(event.get("type"), event, stamp)
 
     def observe(self, kind, event, stamp):
         if kind in ("turn_started", "turn_ended"):
-            self.turn, self.pending, self.asking = kind, 0, False
+            self.state, self.pending, self.asking = "started", 0, False
             if kind == "turn_started":
                 self.started = stamp
-            elif event.get("outcome") != "completed":
-                self.turn = "aborted" if event.get("cancellation_category") == "mid_turn_abort" else "stopped"
+            elif event.get("outcome") == "completed":
+                self.state = "ended"
+            else:
+                self.state = "aborted" if event.get("cancellation_category") == "mid_turn_abort" else "stopped"
         elif kind == "permission_requested":
             self.pending += 1
         elif kind == "permission_resolved":
@@ -419,39 +451,132 @@ class Events:
         elif kind in ("tool_started", "tool_completed") and event.get("tool_name") in self.QUESTIONS:
             self.asking = kind == "tool_started"
 
+    def waiting(self, now):
+        return self.active if self.pending or self.asking else None
+
+    def hidden(self):
+        return self.summary.get("session_kind") in ("headless", "subagent")
+
+    def odd(self):
+        # Nothing was asked yet, or the log looks different now.
+        return not self.state and bool(self.log.offset or self.summary.get("num_messages"))
+
+
+class Grok2(Turn):
+    """A session of Grok 2. Turns are in one log for all sessions, tool calls in the log of its background service."""
+
+    # These are over at once, unless they wait for approval.
+    QUICK = ("Write", "StrReplace", "Delete", "EditNotebook", "SwitchMode", "CreatePlan")
+    MARKS = (b"nal.tool_call.", b"requesting shell approval", b"approval gate allowed", b"Turn terminal")
+
+    def __init__(self, folder, turns, pid):
+        super().__init__()
+        self.folder, self.turns = folder, turns
+        path = next(folder.parent.parent.glob(f"daemon-logs/daemon-{pid}-*.log"), None)
+        self.log, self.calls, self.approvals = path and Log(path), {}, {}
+
+    def update(self):
+        self.title = clean((read_json(self.folder / "meta.json") or {}).get("title"))
+        turn = self.turns.get(self.folder.name) or Turn()
+        self.state, self.started, self.active = turn.state, turn.started, turn.active
+        try:
+            lines = self.log.lines() if self.log else ()
+        except OSError:
+            return
+        for line in lines:
+            if any(mark in line for mark in self.MARKS):
+                self.observe(line, parsed(line[line.find(b"{"):]))
+
+    def observe(self, line, data):
+        # This log has no times, so it counts from when it was written last.
+        call = data.get("toolCallId")
+        if b"nal.tool_call.start" in line:
+            self.calls[call] = data.get("harnessToolName"), self.log.at
+        elif b"nal.tool_call." in line:
+            self.calls.pop(call, None)
+            self.approvals.pop(call, None)
+        elif b"requesting" in line:
+            self.approvals[call] = self.log.at
+        elif b"allowed" in line:
+            self.approvals.pop(call, None)
+        elif data.get("sessionId") == self.folder.name:
+            self.calls, self.approvals = {}, {}
+
+    def waiting(self, now):
+        since = [at for name, at in self.calls.values() if name == "AskQuestion" or name in self.QUICK and now - at >= 3]
+        return min([*since, *self.approvals.values()], default=None)
+
+    def subagents(self):
+        return sum(name == "Task" for name, _ in self.calls.values())
+
+    def hidden(self):
+        return False
+
+    def odd(self):
+        try:
+            asked = seconds((self.folder / "grok-last-active-at").read_text(encoding="utf-8")[:19] + "+00:00")
+        except (OSError, ValueError):
+            return False
+        return bool(not self.state and asked and asked > self.turns.first + 5)
+
+
+class Turns(dict):
+    """The turns of all Grok 2 sessions by session."""
+
+    OUTCOMES = {"Completed": "ended", "Interrupted": "aborted"}
+
+    def __init__(self, path):
+        super().__init__()
+        self.log, self.first = Log(path, TAIL), float("inf")
+
+    def update(self):
+        for line in self.log.lines():
+            if self.first < float("inf") and b"live turn" not in line:
+                continue
+            data = parsed(line)
+            stamp, session, message = seconds(data.get("ts")), data.get("sid"), data.get("msg")
+            if not stamp:
+                continue
+            self.first = min(self.first, stamp)
+            if message == "agent-host live turn started":
+                self[session] = Turn("started", stamp, stamp)
+            elif message == "agent-host live turn settled":
+                started = self[session].started if session in self else None
+                self[session] = Turn(self.OUTCOMES.get((data.get("ctx") or {}).get("outcome"), "stopped"), started, stamp)
+
 
 class Grok:
     name, odd = "grok", False
 
     def __init__(self):
         self.root = Path(os.getenv("GROK_HOME") or Path.home() / ".grok")
-        self.logs = {}
+        self.turns = Turns(self.root / "logs/unified.jsonl")
+        self.sessions = {}
         self.pids = {}
 
     def present(self):
         return (self.root / "sessions").is_dir()
 
-    def session(self, session):
-        """Folder, summary and events of a session."""
-        folder = next(self.root.glob(f"sessions/*/{session}"), None)
-        if not folder:
-            return None, {}, None
-        events = self.logs.setdefault(session, Events(folder / "events.jsonl"))
-        try:
-            events.update()
-        except OSError:
-            pass
-        return folder, read_json(folder / "summary.json") or {}, events
+    def session(self, session, pid=None):
+        """The session in its present state. One of Grok 1 may be continued in Grok 2."""
+        key = session, pid
+        folder = self.root / "agent-host/sessions" / session
+        if folder.is_dir():
+            if not isinstance(self.sessions.get(key), Grok2):
+                self.sessions[key] = Grok2(folder, self.turns, pid)
+        elif key not in self.sessions:
+            folder = next(self.root.glob(f"sessions/*/{session}"), None)
+            if not folder:
+                return None
+            self.sessions[key] = Grok1(folder)
+        self.sessions[key].update()
+        return self.sessions[key]
 
-    @staticmethod
-    def title(summary):
-        return clean(summary.get("generated_title")) or clean(summary.get("session_summary"))
-
-    def subagents(self, folder, now):
-        for path in folder.glob("subagents/*"):
-            _, summary, events = self.session(path.name)
-            if events and events.turn == "turn_started" and now - events.active < SILENT:
-                yield self.title(summary) or ""
+    def subagents(self, found, now):
+        if isinstance(found, Grok2):
+            return [""] * found.subagents()
+        subs = [self.session(path.name) for path in found.folder.glob("subagents/*")]
+        return sorted(sub.title or "" for sub in subs if sub and sub.state == "started" and now - sub.active < SILENT)
 
     def rows(self, now):
         path = self.root / "active_sessions.json"
@@ -460,6 +585,10 @@ class Grok:
         if entries is None:
             self.odd = path.is_file()
             return
+        try:
+            self.turns.update()
+        except OSError:
+            pass
         for data in entries:
             # Nanoseconds, which datetime rejects before Python 3.11.
             session, pid, opened = clean(data.get("session_id")), data.get("pid"), seconds(f"{str(data.get('opened_at'))[:19]}+00:00")
@@ -467,25 +596,21 @@ class Grok:
                 self.odd = True
                 continue
             # A session that was killed stays in the list.
-            if not Runs.running(pid, opened):
+            found = self.session(session, pid) if Runs.running(pid, opened) else None
+            if not found or found.hidden():
                 continue
-            folder, summary, events = self.session(session)
-            if not folder or summary.get("session_kind") in ("headless", "subagent"):
-                continue
-            if not events.turn:
-                # Nothing was asked yet, or the log looks different now.
-                self.odd = self.odd or bool(events.offset or summary.get("num_messages"))
+            if not found.state:
+                self.odd = self.odd or found.odd()
                 continue
             self.pids[pid] = f"grok:{session}"
-            if events.turn == "turn_started" and events.started >= opened - 2:
-                state = "waiting" if events.pending or events.asking else "running"
-                since = events.active if state == "waiting" else events.started
-            elif events.turn in ("turn_ended", "stopped") and now - events.active < DONE_FOR:
-                state, since = "done" if events.turn == "turn_ended" else "stopped", events.active
+            if found.state == "started" and found.started >= opened - 2:
+                asked = found.waiting(now)
+                state, since = ("waiting", asked) if asked else ("running", found.started)
+            elif found.state in ("ended", "stopped") and now - found.active < DONE_FOR:
+                state, since = "done" if found.state == "ended" else "stopped", found.active
             else:
-                state, since = "idle", events.active
-            title = self.title(summary) or untitled("Grok", data.get("cwd"))
-            yield row("grok", session, title, state, since, sorted(self.subagents(folder, now)))
+                state, since = "idle", found.active
+            yield row("grok", session, found.title or untitled("Grok", data.get("cwd")), state, since, self.subagents(found, now))
 
 
 class Runs:
