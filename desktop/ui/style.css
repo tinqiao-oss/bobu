@@ -57,12 +57,17 @@ h1 { font-size: 27px; line-height: 36px; font-weight: 600; margin: 8px 0 28px; w
 #running li span:last-child { flex: none; margin-left: auto; padding-left: 6px; }
 #running { display: grid; gap: 10px; }
 #running li { display: flex; align-items: center; gap: 10px; font-size: 15px; line-height: 21px; }
+#running .notice { display: block; color: #f0d891; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #running .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
 .heads { display: flex; justify-content: space-between; }
 #quota { display: grid; gap: 11px; }
-#quota li { display: grid; grid-template-columns: 34px 1fr 36px 38px; align-items: center; gap: 10px; font-size: 14px; line-height: 20px; }
+#quota li { display: grid; grid-template-columns: 34px 1fr 36px 54px; align-items: center; gap: 10px; font-size: 14px; line-height: 20px; }
 #quota .left { text-align: right; font-weight: 600; }
 #quota .time { text-align: right; white-space: nowrap; }
+/* Not refreshed for a while: says how old it is instead of when it resets. */
+#quota .stale img, #quota .stale .bar { filter: grayscale(1); opacity: .45; }
+#quota .stale .left { color: #ccd1df; opacity: .6; }
+#quota .stale .time { font-size: 12px; }
 /* A pool that belongs to the row above. */
 #quota .sub { position: relative; }
 #quota .sub img { margin-left: 16px; }

@@ -7,6 +7,10 @@ import uuid
 from pathlib import Path
 
 
+# Only what the system itself brings: a test must never start an installed agent.
+SYSTEM_PATH = os.path.join(os.environ.get("SystemRoot", ""), "System32") if os.name == "nt" else "/usr/bin:/bin"
+
+
 class LocalCase(unittest.TestCase):
     def setUp(self):
         self.home = Path.cwd() / (".tmp-test-" + uuid.uuid4().hex)
@@ -14,7 +18,7 @@ class LocalCase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.home)
         self.root = self.home / "state"
         for key, value in {"GLANCERY_HOME": str(self.root), "HOME": str(self.home),
-                           "USERPROFILE": str(self.home)}.items():
+                           "USERPROFILE": str(self.home), "PATH": SYSTEM_PATH}.items():
             if key in os.environ:
                 self.addCleanup(os.environ.__setitem__, key, os.environ[key])
             else:

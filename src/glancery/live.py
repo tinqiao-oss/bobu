@@ -9,7 +9,8 @@
 Subagents are not rows of their own. The row of the session that started them lists those still
 running under "subs".
 
-The formats of the first three are not documented. Anything unexpected drops that one session.
+The formats of the first three are not documented. Anything unexpected drops that one session, and
+marks the source as odd if it looks like the format has changed.
 Only titles, states and times leave this module.
 """
 
@@ -28,6 +29,7 @@ from .store import clean, open_shared, read_json, seconds
 DONE_FOR = 600
 SILENT = 1800
 SUBAGENT_QUIET = 60
+ODD_FOR = 60
 TAIL = 1024 * 1024
 
 
@@ -65,6 +67,8 @@ class Folder:
 
 
 class Claude:
+    name, odd = "claude", False
+
     def __init__(self):
         self.root = Path(os.getenv("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
         self.busy = set()
@@ -103,15 +107,19 @@ class Claude:
 
     def rows(self, now):
         own = os.path.normcase(state_dir())
-        self.pids = {}
+        self.pids, self.odd = {}, False
         for data in self.sessions.read().values():
             session, status = clean(data.get("sessionId")), data.get("status")
             pid, changed = data.get("pid"), data.get("statusUpdatedAt")
-            if (not session or not session.replace("-", "").isalnum() or type(changed) not in (int, float)
+            started = proc.process_started_at(pid)
+            if (started is None or not same_process(started, data.get("procStart"))
                     or os.path.normcase(str(data.get("cwd"))) == own):
                 continue
-            started = proc.process_started_at(pid)
-            if started is None or not same_process(started, data.get("procStart")):
+            # Scripted sessions may have no status.
+            if (not str(data.get("entrypoint")).startswith("sdk")
+                    and not (session and status in ("busy", "waiting", "idle") and type(changed) in (int, float))):
+                self.odd = True
+            if not session or not session.replace("-", "").isalnum() or type(changed) not in (int, float):
                 continue
             changed /= 1000
             if status in ("busy", "waiting"):
@@ -149,6 +157,7 @@ class Rollout:
         self.offset = None
         self.meta = {}
         self.turn = self.started = self.active = self.week = None
+        self.grown = self.failed = False
 
     def update(self):
         # Windows reports an old size and time for files that are still open, so measure by seeking.
@@ -168,6 +177,7 @@ class Rollout:
             end = data.rfind(b"\n") + 1
             self.offset += end
             lines = data[:end].splitlines()
+            self.grown = self.grown or bool(lines)
             for line in lines:
                 if any(mark in line for mark in self.MARKS):
                     self.observe(line)
@@ -214,6 +224,8 @@ class Rollout:
 
 
 class Codex:
+    name, odd = "codex", False
+
     def __init__(self):
         self.root = Path(os.getenv("CODEX_HOME") or Path.home() / ".codex")
         self.files = {}
@@ -234,10 +246,21 @@ class Codex:
             item = self.files.get(path) or self.files.setdefault(path, Rollout(path))
             try:
                 item.update()
-            except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+                item.failed = False
+            except OSError:
+                continue
+            except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+                item.failed = True
                 continue
             if item.week and (not self.week or item.week[1] > self.week[1]):
                 self.week = item.week
+        # The newest session tells how the installed version writes; an old broken file does not matter.
+        # Automatic reviews carry an object as source and have no turns.
+        own = [path for path, item in self.files.items() if not isinstance(item.meta.get("source"), dict)]
+        if own:
+            newest = self.files[max(own, key=lambda path: path.name)]
+            self.odd = bool(newest.failed or newest.meta and not newest.meta.get("id")
+                            or newest.grown and not (newest.turn and newest.active))
 
     def rows(self, now):
         self.scan(now)
@@ -266,6 +289,8 @@ class Codex:
 class Antigravity:
     # Step types and statuses as numbered by Antigravity.
     REPLY, DONE, WAITING = 15, 3, 9
+    STATUSES = range(13)
+    name, odd = "antigravity", False
     QUERY = ("SELECT conversation_id, title, workspace_uris, source, last_modified_time, last_user_input_time, not_fully_idle, "
              "parent_conversation_id, agent_name FROM conversation_summaries WHERE last_modified_time > ?")
 
@@ -278,8 +303,12 @@ class Antigravity:
                     steps = database.execute("SELECT step_type, status FROM steps ORDER BY idx DESC LIMIT 20").fetchall()
                 finally:
                     database.close()
-            except sqlite3.Error:
-                pass
+            except sqlite3.Error as error:
+                self.missing(error)
+        else:
+            self.odd = True
+        if any(status not in self.STATUSES for _, status in steps):
+            self.odd = True
         if any(status == self.WAITING for _, status in steps):
             return "waiting"
         if busy:
@@ -287,7 +316,13 @@ class Antigravity:
         # Anything but a complete reply at the end means cancelled, failed or unknown.
         return "done" if steps and steps[0] == (self.REPLY, self.DONE) else "stopped"
 
+    def missing(self, error):
+        # Not when it is only busy.
+        if "no such" in str(error):
+            self.odd = True
+
     def rows(self, now):
+        self.odd = False
         found, subs = {}, {}
         since = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(now - SILENT))
         for name in ("antigravity", "antigravity-cli"):
@@ -300,11 +335,14 @@ class Antigravity:
                     items = database.execute(self.QUERY, (since,)).fetchall()
                 finally:
                     database.close()
-            except sqlite3.Error:
+            except sqlite3.Error as error:
+                self.missing(error)
                 continue
             for session, title, cwd, source, modified, asked, busy, parent, agent in items:
                 # Go writes nanoseconds, which datetime rejects before Python 3.11.
                 modified, asked = (seconds(f"{str(v)[:19]}+00:00") for v in (modified, asked))
+                if not modified:
+                    self.odd = True
                 if parent:
                     if modified and (busy or now - modified < SUBAGENT_QUIET):
                         subs.setdefault(parent, {})[session] = clean(title) or clean(agent) or ""
@@ -379,6 +417,11 @@ class Live:
     def __init__(self):
         self.claude, self.codex, self.runs = Claude(), Codex(), Runs()
         self.sources = [self.runs, self.claude, self.codex, Antigravity()]
+        self.odd = {}
+
+    def unreadable(self, now):
+        """Agents whose files have looked unfamiliar for a while. One read may just catch a write halfway."""
+        return [name for name, since in self.odd.items() if now - since >= ODD_FOR]
 
     def caller(self, run, rows):
         """The row of the agent session that started this run, if one did."""
@@ -406,10 +449,18 @@ class Live:
         now = time.time() if now is None else now
         rows = []
         for source in self.sources:
+            name, odd = getattr(source, "name", None), False
             try:
                 rows.extend(source.rows(now))
-            except (OSError, ValueError, TypeError, AttributeError, KeyError, OverflowError, sqlite3.Error):
-                continue
+                odd = name and source.odd
+            except OSError:
+                pass
+            except (ValueError, TypeError, AttributeError, KeyError, OverflowError, sqlite3.Error):
+                odd = name
+            if odd:
+                self.odd.setdefault(name, now)
+            else:
+                self.odd.pop(name, None)
         rows = [r for r in rows if r["id"].partition(":")[2] not in self.runs.sessions]
         rows = self.nest(rows)
         order = ("waiting", "failed", "lost", "done", "stopped", "running")

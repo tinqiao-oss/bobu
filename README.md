@@ -20,7 +20,8 @@ glancery status
 
 ```json
 {"rows": [{"id": "claude:…", "source": "claude", "title": "Fix the build", "state": "running", "since": 1800000000}],
- "quota": {"claude": {"left": 87.5, "resets": 1800400000}}}
+ "quota": {"claude": {"left": 87.5, "resets": 1800400000, "at": 1799999940}},
+ "unreadable": {"state": [], "quota": []}}
 ```
 
 A state is `running`, `waiting`, `done` or `stopped`, or for [reported runs](#report-your-own-runs) `running`, `failed` or `lost`. Finished and failed ones are listed for ten minutes.
@@ -33,7 +34,7 @@ A row with running subagents lists them as `subs`, each with a `source` and a `t
 - Codex: turn starts and ends and the weekly limit, from session files. They do not record approval prompts, so a waiting turn still shows as running.
 - Antigravity: last activity and whether something still runs, from its conversation index, and the status of the last steps, from the conversation's own database. A conversation that ended without a complete reply, for example because it was cancelled or failed, shows as stopped.
 
-None of these formats is documented, so an update to a tool may break them.
+None of these formats is documented, so an update to a tool may break them. `unreadable` then names the tools whose `state` files have looked unfamiliar for a minute, or whose last `quota` answer could not be understood. A value that keeps its form but changes its meaning goes unnoticed. The `at` of a quota is when it was read.
 
 ## Report your own runs
 

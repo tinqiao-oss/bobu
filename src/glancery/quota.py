@@ -31,6 +31,17 @@ _LOCKS = {name: threading.Lock() for name in PROVIDERS}
 _GATE = threading.Lock()
 
 
+class Unreadable(ValueError):
+    """The tool answered, but not in a form we know. Probably an update changed it."""
+
+
+def understand(parse, answer):
+    try:
+        return parse(answer)
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        raise Unreadable(str(error)) from error
+
+
 def number(value):
     return type(value) in (int, float) and abs(value) < 1e12
 
@@ -98,6 +109,12 @@ def parse_claude(text, now=None):
 
 def path(provider):
     return state_dir() / "quota" / f"{provider}.json"
+
+
+def unreadable_since(provider):
+    """When an answer could last not be understood, or 0. A newer reading overrules it."""
+    found = (read_json(path(provider)) or {}).get("unreadable")
+    return found if number(found) else 0
 
 
 def read_quotas():
@@ -221,7 +238,7 @@ def rpc(process):
 
     send("initialize", 1, clientInfo={"name": "glancery", "version": "0.1.0"})
     send("initialized")
-    return parse_codex(send("account/rateLimits/read", 2))
+    return understand(parse_codex, send("account/rateLimits/read", 2))
 
 
 def stop_tree(process):
@@ -260,14 +277,16 @@ def _run(provider, command):
             if process.returncode:
                 raise ValueError("Usage command failed")
             if provider == "claude":
-                return parse_claude(raw.decode("utf-8", "replace"))
-            return parse_antigravity(json.loads(raw))
+                return understand(parse_claude, raw.decode("utf-8", "replace"))
+            return understand(lambda text: parse_antigravity(json.loads(text)), raw)
 
         result = []
 
         def exchange():
             try:
                 result.append(rpc(process))
+            except Unreadable as error:
+                result.append(error)
             except (OSError, ValueError, TypeError, AttributeError, KeyError):
                 pass
 
@@ -284,6 +303,8 @@ def _run(provider, command):
             stop_tree(process)
         if not result:
             raise ValueError("No rate limits returned")
+        if isinstance(result[0], Unreadable):
+            raise result[0]
         return result[0]
 
 
@@ -306,8 +327,18 @@ def refresh_quota(provider, config=None):
             attempts[provider] = now
             atomic_json(state_dir() / "quota/attempts.json", attempts)
         command = _command(provider, cmd)
-        atomic_json(path(provider), {"at": time.time(), "pools": _run(provider, command)})
+        at, pools = time.time(), _run(provider, command)
+        data = {"at": at, "pools": pools}
+        # A week that was used has an end.
+        if any(item["left"] < 100 and item["resets"] is None for item in pools.values()):
+            data["unreadable"] = time.time()
+        atomic_json(path(provider), data)
         return None
+    except Unreadable:
+        # Without an earlier value this account may just have no weekly limit.
+        if data := read_json(path(provider)):
+            atomic_json(path(provider), {**data, "unreadable": time.time()})
+        return "Unknown answer. An update of the CLI may have changed it."
     except (TimeoutError, subprocess.TimeoutExpired):
         return "Timed out. Check the official CLI."
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:

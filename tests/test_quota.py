@@ -19,6 +19,13 @@ def script(program):
     return patch.object(quota, "binary", return_value=[sys.executable, "-I", "-S", "-c", program])
 
 
+class Isolation(LocalCase):
+    def test_no_installed_agent_can_be_found(self):
+        for provider in quota.PROVIDERS:
+            with self.assertRaises(FileNotFoundError):
+                quota.binary(provider)
+
+
 class Commands(LocalCase):
     def setUp(self):
         super().setUp()
@@ -242,6 +249,30 @@ for method in ("initialize", "initialized", "account/rateLimits/read"):
             self.assertEqual(quota.request("antigravity"),
                              {"antigravity": {"left": 88.59, "resets": 1_800_000_000},
                               "antigravity_claude": {"left": 50, "resets": 1_800_000_000}})
+
+    def refreshed(self, provider, output):
+        store.atomic_json(self.root / "quota/attempts.json", {})
+        program = f"import sys; sys.stdin.readline(); print({output!r}, flush=True); sys.stdin.read()" if provider == "codex" else f"print({output!r})"
+        with patch.object(quota, "_command", return_value=[sys.executable, "-I", "-S", "-c", program]):
+            problem = quota.refresh_quota(provider)
+        return problem is None, quota.unreadable_since(provider) > 0
+
+    def test_an_unknown_answer_is_marked(self):
+        week = "Current week (all models): "
+        self.assertEqual(self.refreshed("claude", "Weekly: 5%"), (False, False))  # nothing was ever read
+        self.assertEqual(self.refreshed("claude", week + "0% used"), (True, False))
+        self.assertEqual(self.refreshed("claude", week + "5% used, ends soon"), (True, True))
+        self.assertEqual(self.refreshed("claude", "Weekly: 5%"), (False, True))
+        self.assertEqual(quota.read_quotas()["claude"][0]["claude"]["left"], 95)
+        self.assertEqual(self.refreshed("claude", week + "0% used"), (True, False))
+        with patch.object(quota, "_command", return_value=[sys.executable, "-I", "-S", "-c", "raise SystemExit(1)"]):
+            store.atomic_json(self.root / "quota/attempts.json", {})
+            self.assertIn("Failed", quota.refresh_quota("claude"))
+        self.assertEqual(quota.unreadable_since("claude"), 0)
+        for provider, output in (("antigravity", "{}"), ("antigravity", "plain"), ("codex", '{"id": 1, "result": {}}\n{"id": 2, "result": {}}')):
+            with self.subTest(provider=provider, output=output):
+                store.atomic_json(quota.path(provider), {"at": 1, "pools": {provider: {"left": 5, "resets": None}}})
+                self.assertEqual(self.refreshed(provider, output), (False, True))
 
     def test_failed_refresh_keeps_the_old_value_and_cools_down(self):
         pools = {"codex": {"left": 20, "resets": None}}

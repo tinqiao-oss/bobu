@@ -17,6 +17,9 @@ On each quota bar, the tick shows how much of the week is left and white is the 
 Green beyond the tick is spare. Orange before the tick was used up faster than the week passes: at this
 pace the quota runs out before it resets. The indented Claude row is Antigravity's separate pool for Claude and GPT models.
 
+A row turns grey and says how old it is when its quota was not refreshed for an hour. A yellow line tells when
+an agent's state or quota can no longer be read, usually because an update changed the format.
+
 - Push the cursor against the top centre of any screen, or press `Ctrl+Alt+G`, to open it. Move away to close it.
 - Drag the open panel anywhere. Let go near an edge and it attaches there, and opens from that edge from then on.
   Let go in the open and it floats as a pill; rest the cursor on it to open it. The place is remembered

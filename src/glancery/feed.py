@@ -11,7 +11,7 @@ import threading
 import time
 
 from .live import Live
-from .quota import PROVIDERS, read_quotas, refresh_quota
+from .quota import PROVIDERS, read_quotas, refresh_quota, unreadable_since
 
 FRESH = 600
 
@@ -34,7 +34,13 @@ def refresh(quotas, now, config=None):
 def snapshot(live, now):
     rows = live.rows(now)
     quotas = merge(read_quotas(), live.codex.week, now)
-    return {"rows": rows, "quota": {k: v for pools, _ in quotas.values() for k, v in pools.items()}}, quotas
+    return {
+        "rows": rows,
+        # Codex sessions renew theirs all the time, so whole minutes are enough.
+        "quota": {k: {**v, "at": int(at // 60 * 60)} for pools, at in quotas.values() for k, v in pools.items()},
+        "unreadable": {"state": live.unreadable(now),
+                       "quota": [name for name, (_, at) in quotas.items() if unreadable_since(name) > at]},
+    }, quotas
 
 
 def feed(interval=1.0, config=None):

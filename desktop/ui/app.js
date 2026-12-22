@@ -50,6 +50,8 @@ const AGENTS = {
 };
 const POOLS = [['claude', 'claude'], ['codex', 'codex'], ['antigravity', 'antigravity'], ['antigravity_claude', 'claude']];
 const WEEK = 7 * 86400;
+// Quotas are refreshed every half hour, so by then something failed twice.
+const STALE = 3600;
 const SVG = 'http://www.w3.org/2000/svg';
 // What each state is called in the panel heading, before the time.
 const STATE = { waiting: '在等你', failed: '失败了', lost: '断了', done: '做完了', stopped: '停下了' };
@@ -152,9 +154,20 @@ function quotaRow(key, agent, pool) {
     tick.style.left = `${time}%`;
     bar.append(tick);
   }
+  const age = pool ? Date.now() / 1000 - pool.at : 0, old = age > STALE;
+  if (old) li.classList.add('stale');
   li.append(logo(agent), bar, el('span', 'left', pool ? `${Math.round(pool.left)}%` : '—'),
-    el('span', 'time soft', rest === null ? '' : until(rest)));
+    el('span', 'time soft', old ? `${until(age).replace('时', '小时')}前` : rest === null ? '' : until(rest)));
   return li;
+}
+
+// Which agents the feed no longer understands, most likely because an update changed their files.
+function notice({ state = [], quota = [] } = {}) {
+  const parts = Object.keys(AGENTS).flatMap((k) => {
+    const what = [state.includes(k) && '状态', quota.includes(k) && '额度'].filter(Boolean).join('和');
+    return what ? `${AGENTS[k][0]} ${what}` : [];
+  });
+  return parts.length ? [el('li', 'notice', `读不到 ${parts.join('、')}，格式可能变了`)] : [];
 }
 
 function render({ edge, data }) {
@@ -179,15 +192,16 @@ function render({ edge, data }) {
     : running.length ? `${running.length} 个任务正在运行` : '当前没有任务';
 
   const rest = rows.filter((r) => r !== top);
-  const fits = rest.length > 3 ? 2 : 3;
-  $('panel').classList.toggle('full', rest.length > 2);
+  const note = notice(data?.unreadable), lines = 3 - note.length;
+  const fits = rest.length > lines ? lines - 1 : lines;
+  $('panel').classList.toggle('full', rest.length + note.length > 2);
   const items = rest.slice(0, fits).map(line);
   if (rest.length > fits) {
     const more = el('li');
     more.append(el('span', 'more', `还有 ${rest.length - fits} 个`));
     items.push(more);
   }
-  $('running').replaceChildren(...items);
+  $('running').replaceChildren(...items, ...note);
 
   $('quota').replaceChildren(...POOLS.map(([key, agent]) => quotaRow(key, agent, data?.quota[key])));
 }

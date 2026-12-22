@@ -295,6 +295,74 @@ class Subagents(Cases):
         self.assertEqual(proc.ancestors(2**31 - 5), [])
 
 
+class UnknownFormats(Cases):
+    def odd(self, source):
+        list(source.rows(NOW))
+        return bool(source.odd)
+
+    def test_claude(self):
+        path = self.home / ".claude/sessions/1.json"
+        good = {"pid": os.getpid(), "sessionId": "a", "status": "idle", "statusUpdatedAt": NOW * 1000}
+        for change, odd in (({}, False), ({"status": "resting"}, True), ({"statusUpdatedAt": "now"}, True), ({"sessionId": None}, True),
+                            ({"status": None, "entrypoint": "sdk-cli"}, False), ({"status": "resting", "pid": 2**31 - 5}, False)):
+            with self.subTest(change=change):
+                store.atomic_json(path, {**good, **change})
+                self.assertEqual(self.odd(live.Claude()), odd)
+
+    def test_codex_goes_by_the_newest_session(self):
+        folder = self.home / time.strftime(".codex/sessions/%Y/%m/%d", time.localtime(NOW))
+        folder.mkdir(parents=True)
+        meta = '{"type": "session_meta", "payload": {"id": "x", "source": "vscode"}}\n'
+        event = '{"timestamp": "%s", "type": "event_msg", "payload": {"type": "%s"}}\n'
+        reader = live.Codex()
+        for name, text, odd in (("1", '{"payload": ["x"]}\n', True), ("2", meta + event % (iso(NOW - 9), "task_started"), False),
+                                ("3", meta, False), ("4", meta + event % (iso(NOW - 9), "turn_begun"), True),
+                                ("5", meta + event % ("today", "task_started"), True), ("6", '{"id": "x"}\n', True),
+                                ("7", meta + event % (iso(NOW - 9), "task_started"), False),
+                                ("8", meta.replace('"vscode"', '{"subagent": {"other": "guardian"}}') + event % (iso(NOW - 9), "applied"), False)):
+            with self.subTest(name=name):
+                (folder / f"rollout-{name}.jsonl").write_text(text, encoding="utf-8")
+                self.assertEqual(self.odd(reader), odd)
+
+    def test_antigravity(self):
+        index = self.home / ".gemini/antigravity/conversation_summaries.db"
+        (index.parent / "conversations").mkdir(parents=True)
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(NOW - 5))
+
+        def write(path, *statements):
+            path.unlink(missing_ok=True)
+            database = sqlite3.connect(path)
+            for statement in statements:
+                database.execute(statement)
+            database.commit()
+            database.close()
+
+        columns = ("conversation_id, title, workspace_uris, source, last_modified_time, last_user_input_time, not_fully_idle, "
+                   "parent_conversation_id, agent_name")
+        add = f"INSERT INTO conversation_summaries VALUES ('a', 't', '', '', '{stamp}', '{stamp}', 0, '', '')"
+        write(index, f"CREATE TABLE conversation_summaries ({columns})", add)
+        self.assertTrue(self.odd(live.Antigravity()))
+        for steps, odd in ((("CREATE TABLE steps (idx, step_type, status)", "INSERT INTO steps VALUES (0, 15, 3)"), False),
+                           (("CREATE TABLE steps (idx, step_type, status)", "INSERT INTO steps VALUES (0, 15, 77)"), True),
+                           (("CREATE TABLE moves (idx)",), True)):
+            with self.subTest(steps=steps):
+                write(index.parent / "conversations/a.db", *steps)
+                self.assertEqual(self.odd(live.Antigravity()), odd)
+        write(index, "CREATE TABLE conversation_summaries (id)")
+        self.assertTrue(self.odd(live.Antigravity()))
+
+    def test_only_reported_when_it_lasts(self):
+        reader = live.Live()
+        source = type("Fake", (), {"name": "claude", "odd": True, "rows": lambda self, now: []})()
+        reader.sources = [source]
+        found = []
+        for age, odd in ((0, True), (59, True), (60, True), (61, False), (62, True)):
+            source.odd = odd
+            reader.rows(NOW + age)
+            found.append(reader.unreadable(NOW + age))
+        self.assertEqual(found, [[], [], ["claude"], [], []])
+
+
 class Feed(Cases):
     def test_one_broken_source_keeps_the_others(self):
         self.assertEqual(live.Live().rows(NOW), [])
@@ -324,6 +392,19 @@ class Feed(Cases):
         self.assertEqual({k: v["left"] for k, v in state["quota"].items()},
                          {"codex": 5, "antigravity": 1, "antigravity_claude": 2})
 
+    def test_unreadable_quotas(self):
+        pools = {"claude": {"left": 40, "resets": None}}
+        store.atomic_json(quota.path("claude"), {"at": NOW - 90, "pools": pools, "unreadable": NOW - 5})
+        week = {"codex": {"left": 40, "resets": None}}
+        store.atomic_json(quota.path("codex"), {"at": NOW - 90, "pools": week, "unreadable": NOW - 5})
+        reader = live.Live()
+        self.assertEqual(feed.snapshot(reader, NOW)[0]["unreadable"], {"state": [], "quota": ["claude", "codex"]})
+        # A Codex session has shown it since.
+        reader.codex.week = {"left": 30, "resets": None}, NOW - 1
+        state, _ = feed.snapshot(reader, NOW)
+        self.assertEqual(state["unreadable"]["quota"], ["claude"])
+        self.assertEqual(state["quota"]["claude"], {"left": 40, "resets": None, "at": (NOW - 90) // 60 * 60})
+
     def test_refresh_only_when_old(self):
         with patch.object(feed, "refresh_quota") as call:
             feed.refresh({"claude": ({"claude": 1}, NOW - 10), "codex": ({"codex": 1}, NOW - 601), "antigravity": ({}, NOW)}, NOW)
@@ -336,7 +417,7 @@ class Feed(Cases):
                                   "from glancery.cli import main; main(['feed'])"],
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         try:
-            self.assertEqual(json.loads(child.stdout.readline()), {"rows": [], "quota": {}})
+            self.assertEqual(json.loads(child.stdout.readline()), {"rows": [], "quota": {}, "unreadable": {"state": [], "quota": []}})
             child.stdin.close()
             self.assertEqual(child.wait(5), 0)
         finally:
