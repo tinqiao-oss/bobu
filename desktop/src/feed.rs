@@ -1,6 +1,6 @@
 //! Runs `glancery feed` in the background and keeps its latest line.
 use serde_json::Value;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{ChildStdin, Command, Stdio};
@@ -18,12 +18,32 @@ pub struct Feed {
 }
 
 /// `{"feed": ["C:/path/python.exe", "-m", "glancery", "feed"]}` overrides the command.
-fn command(config: &Option<PathBuf>) -> Vec<String> {
-    let read = || -> Option<Vec<String>> {
-        let v: Value = serde_json::from_slice(&std::fs::read(config.as_ref()?).ok()?).ok()?;
-        v["feed"].as_array()?.iter().map(|a| a.as_str().map(String::from)).collect()
+fn command(config: &Option<PathBuf>) -> Option<Vec<String>> {
+    let default = || Some(vec!["glancery".into(), "feed".into()]);
+    let Some(path) = config else { return default() };
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == ErrorKind::NotFound => return default(),
+        Err(e) => {
+            eprintln!("could not read {}: {e}", path.display());
+            return None;
+        }
     };
-    read().filter(|c| !c.is_empty()).unwrap_or_else(|| vec!["glancery".into(), "feed".into()])
+    let config: Value = match serde_json::from_slice(&bytes) {
+        Ok(value) => value,
+        Err(e) => {
+            eprintln!("invalid JSON in {}: {e}", path.display());
+            return None;
+        }
+    };
+    let args = || -> Option<Vec<String>> {
+        config.get("feed")?.as_array()?.iter().map(|a| a.as_str().map(String::from)).collect()
+    };
+    let command = args().filter(|c| !c.is_empty() && c.iter().all(|s| !s.is_empty()));
+    if command.is_none() {
+        eprintln!("invalid {}: expected feed to be a non-empty array of non-empty strings", path.display());
+    }
+    command
 }
 
 impl Feed {
@@ -32,10 +52,12 @@ impl Feed {
         let own = feed.clone();
         let mut first = true;
         std::thread::spawn(move || loop {
-            own.run(&command(&config), first);
-            first = false;
-            *own.latest.lock().unwrap() = None;
-            *own.input.lock().unwrap() = None;
+            if let Some(args) = command(&config) {
+                own.run(&args, first);
+                first = false;
+                *own.latest.lock().unwrap() = None;
+                *own.input.lock().unwrap() = None;
+            }
             std::thread::sleep(RETRY);
         });
         feed
@@ -77,5 +99,36 @@ impl Feed {
         if let Some(input) = self.input.lock().unwrap().as_mut() {
             let _ = input.write_all(b"refresh\n").and_then(|_| input.flush());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn missing_config_uses_the_default() {
+        let default = Some(vec!["glancery".into(), "feed".into()]);
+        assert_eq!(command(&None), default);
+        assert_eq!(command(&Some("target/missing-feed-config.json".into())), default);
+    }
+
+    #[test]
+    fn only_a_valid_config_starts_a_feed() {
+        let dir = PathBuf::from(format!(".tmp-feed-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("config.json");
+        let config = Some(path.clone());
+        assert_eq!(command(&Some(dir.clone())), None);
+        for bad in ["{", "[]", "{}", r#"{"feed":"tool"}"#, r#"{"feed":[]}"#,
+                    r#"{"feed":[""]}"#, r#"{"feed":["tool",""]}"#, r#"{"feed":["tool",1]}"#] {
+            fs::write(&path, bad).unwrap();
+            assert_eq!(command(&config), None, "{bad}");
+        }
+        fs::write(&path, r#"{"feed":["tool","feed","--config","settings.json"]}"#).unwrap();
+        assert_eq!(command(&config).unwrap(), ["tool", "feed", "--config", "settings.json"]);
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
     }
 }

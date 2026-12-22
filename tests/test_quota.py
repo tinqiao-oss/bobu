@@ -1,17 +1,184 @@
+import errno
 import json
+import os
+import stat
 import subprocess
 import sys
 import threading
 import time
 from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from glancery import cli, quota, store
+from glancery import cli, feed, quota, store
 from support import LocalCase
 
 
 def script(program):
     return patch.object(quota, "binary", return_value=[sys.executable, "-I", "-S", "-c", program])
+
+
+class Commands(LocalCase):
+    def setUp(self):
+        super().setUp()
+        self.root.mkdir()
+        self.config = self.root / "config.json"
+
+    def test_wrapper_receives_the_official_arguments_in_the_state_folder(self):
+        wrapper = self.home / "quota wrapper.py"
+        wrapper.write_text("""
+import json, os, sys
+with open("received.json", "w", encoding="utf-8") as out:
+    json.dump([os.getcwd(), sys.argv[1:]], out)
+print("Current week (all models): 17% used")
+""", encoding="utf-8")
+        cmd = [sys.executable, "-I", "-S", str(wrapper), "--flag"]
+        store.atomic_json(self.config, {"commands": dict.fromkeys(quota.PROVIDERS, cmd)})
+        self.assertEqual(quota.request("claude"), {"claude": {"left": 83, "resets": None}})
+        cwd, args = json.loads((self.root / "received.json").read_text(encoding="utf-8"))
+        self.assertEqual(Path(cwd), self.root)
+        self.assertEqual(args, ["--flag", "-p", "/usage", "--no-session-persistence", "--strict-mcp-config",
+                                "--settings", '{"disableAllHooks": true}'])
+        self.assertEqual(quota.binary("codex"), [*cmd, "app-server"])
+        self.assertEqual(quota.binary("antigravity"), [*cmd, "usage", "--json"])
+
+    def test_wrapper_forwards_eof_and_output(self):
+        child = self.home / "child.py"
+        child.write_text("""
+import sys
+assert sys.stdin.read() == ""
+assert sys.argv[-1] == '{"disableAllHooks": true}'
+print("Current week (all models): 12.5% used")
+""", encoding="utf-8")
+        wrapper = self.home / "wrapper.py"
+        wrapper.write_text("""
+import os, subprocess, sys
+sys.exit(subprocess.run([sys.executable, "-I", "-S", *sys.argv[1:]],
+                        stdin=sys.stdin, stdout=sys.stdout, stderr=sys.stderr,
+                        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0).returncode)
+""", encoding="utf-8")
+        cmd = [sys.executable, "-I", "-S", str(wrapper), str(child)]
+        store.atomic_json(self.config, {"commands": {"claude": cmd}})
+        self.assertIsNone(quota.refresh_quota("claude"))
+        self.assertEqual(quota.read_quotas()["claude"][0], {"claude": {"left": 87.5, "resets": None}})
+
+    def assert_closed(self, config=None, error=ValueError):
+        with patch.object(quota, "_command") as lookup, patch("subprocess.Popen") as spawn:
+            with self.assertRaises(error):
+                quota.binary("claude", config=config)
+            self.assertIn("Failed", quota.refresh_quota("claude", config=config))
+            lookup.assert_not_called()
+            spawn.assert_not_called()
+
+    def test_required_config(self):
+        self.assert_closed(self.config, FileNotFoundError)
+        for config in ("", False, 1, b"config.json"):
+            with self.subTest(config=config):
+                self.assert_closed(config)
+
+    def test_invalid_config(self):
+        for raw in [b"{", b"[]", b'{"command":{}}', b'{"commands":null}', b'{"commands":[]}',
+                    b'{"commands":{"other":null}}', b'{"commands":{"claude":null},"commands":{}}',
+                    b'{"commands":{"codex":null,"codex":null}}', b'{"commands":{"codex":NaN}}',
+                    b'{"commands":{"codex":"\xff"}}', b"{}" + b" " * 65535]:
+            with self.subTest(raw=raw[:80]):
+                self.config.write_bytes(raw)
+                self.assert_closed()
+        for cmd in [[], "tool", [sys.executable, 2], [sys.executable, "\x00"], [""], ["tool"],
+                    [str(self.home / "missing")]]:
+            with self.subTest(cmd=cmd):
+                store.atomic_json(self.config, {"commands": {"codex": cmd}})
+                self.assert_closed()
+
+    def test_config_must_be_a_readable_file(self):
+        self.config.mkdir()
+        self.assert_closed()
+        self.config.rmdir()
+        self.config.write_bytes(b"{}")
+        for error in (FileNotFoundError, PermissionError):
+            with patch("os.open", side_effect=error):
+                self.assert_closed(error=error)
+
+    def test_reparse_point_or_replaced_config(self):
+        self.config.write_bytes(b"{}")
+        for mode, attributes in [(stat.S_IFLNK, 0), (stat.S_IFREG, 0x400)]:
+            info = SimpleNamespace(st_mode=mode, st_file_attributes=attributes)
+            with patch("os.lstat", return_value=info), patch("os.open") as opened:
+                self.assert_closed()
+                opened.assert_not_called()
+        other = self.home / "other.json"
+        other.write_bytes(b"{}")
+        with patch("os.fstat", return_value=other.stat()):
+            self.assert_closed()
+
+    def test_symlinked_config(self):
+        target = self.home / "target.json"
+        target.write_bytes(b"{}")
+        try:
+            self.config.symlink_to(target)
+        except OSError as error:
+            if error.errno == errno.EPERM or getattr(error, "winerror", None) == 1314:
+                self.skipTest(str(error))
+            raise
+        self.assert_closed()
+        target.unlink()
+        self.assert_closed()
+
+    def test_batch_commands_on_windows(self):
+        if os.name != "nt":
+            self.skipTest("Windows batch files")
+        for suffix in (".CMD", ".bat"):
+            file = self.home / ("wrapper" + suffix)
+            file.touch()
+            store.atomic_json(self.config, {"commands": {"claude": [str(file)]}})
+            self.assert_closed()
+
+    def test_bom_and_partial_config(self):
+        exe = self.home / "codex.exe"
+        exe.touch()
+        with patch.dict(os.environ, {"PATH": str(self.home)}), patch("shutil.which", return_value=str(exe)):
+            self.assertEqual(quota.binary("codex"), [str(exe), "app-server"])
+            data = {"commands": {"claude": [sys.executable]}}
+            self.config.write_text(json.dumps(data), encoding="utf-8-sig")
+            self.assertEqual(quota.binary("claude")[0], sys.executable)
+            self.assertEqual(quota.binary("codex"), [str(exe), "app-server"])
+
+    def test_disabled_skips_cooldown(self):
+        store.atomic_json(self.config, {"commands": {"claude": None}})
+        with patch("subprocess.Popen") as spawn:
+            with self.assertRaisesRegex(ValueError, "disabled"):
+                quota.binary("claude")
+            self.assertEqual(quota.refresh_quota("claude"), "Disabled")
+            attempts = self.root / "quota/attempts.json"
+            self.assertFalse(attempts.exists())
+            store.atomic_json(attempts, {"claude": time.time()})
+            self.assertEqual(quota.refresh_quota("claude"), "Disabled")
+            spawn.assert_not_called()
+
+    def test_cli_required_config(self):
+        path = self.home / "explicit.json"
+        args = ["refresh-quota", "claude", "--config", str(path)]
+        store.atomic_json(self.config, {"commands": {"claude": None}})
+        with patch("builtins.print") as output, patch("subprocess.Popen") as spawn:
+            self.assertEqual(cli.main(args), 1)
+            output.assert_called_once_with("claude: Failed (FileNotFoundError). Check the config file.")
+            spawn.assert_not_called()
+        cmd = [sys.executable, "-I", "-S", "-c", "print('Current week (all models): 15% used')"]
+        store.atomic_json(path, {"commands": {"claude": cmd}})
+        with patch("builtins.print") as output:
+            self.assertEqual(cli.main(args), 0)
+            output.assert_called_once_with("claude: OK")
+        self.assertEqual(quota.read_quotas()["claude"][0]["claude"]["left"], 85)
+
+    def test_feed_config(self):
+        with patch.object(cli, "feed") as stream:
+            cli.main(["feed", "--config", "settings.json"])
+            stream.assert_called_once_with(config="settings.json")
+        with patch.object(feed.threading, "Thread") as thread:
+            feed.refresh({}, 1, config="settings.json")
+            self.assertEqual([c.kwargs["kwargs"] for c in thread.call_args_list],
+                             [{"config": "settings.json"}] * len(quota.PROVIDERS))
 
 
 class Quotas(LocalCase):
@@ -22,7 +189,11 @@ class Quotas(LocalCase):
                 "Current week (Fable): 99% used \u00b7 resets Jan 3, 12pm (Asia/Singapore)\n")
         self.assertEqual(quota.parse_claude(text, now),
                          {"claude": {"left": 87.5, "resets": int(datetime(2027, 1, 2, 0, 30).timestamp())}})
-        self.assertIsNone(quota.parse_claude("Current week (all models): 0% used")["claude"]["resets"])
+        self.assertEqual(
+            quota.parse_claude("Current week (all models): 2% used \u00b7 day 1 of 7 \u00b7 resets Jan 2, 12:30am (X)\n", now),
+            {"claude": {"left": 98.0, "resets": int(datetime(2027, 1, 2, 0, 30).timestamp())}},
+        )
+        self.assertIsNone(quota.parse_claude("Current week (all models): 0% used\nOther · resets Jan 2, 12pm")["claude"]["resets"])
         with self.assertRaises(ValueError):
             quota.parse_claude("Please log in")
         for words, expected in {"Dec 29, 12pm (X)": datetime(2026, 12, 29, 12), "Dec 29 at 4:05pm": datetime(2026, 12, 29, 16, 5),
@@ -75,12 +246,13 @@ for method in ("initialize", "initialized", "account/rateLimits/read"):
     def test_failed_refresh_keeps_the_old_value_and_cools_down(self):
         pools = {"codex": {"left": 20, "resets": None}}
         store.atomic_json(quota.path("codex"), {"at": 1, "pools": pools})
-        with patch.object(quota, "request", side_effect=TimeoutError) as request:
+        store.atomic_json(self.root / "config.json", {"commands": dict.fromkeys(quota.PROVIDERS, [sys.executable])})
+        with patch.object(quota, "_run", side_effect=TimeoutError) as request:
             self.assertIn("Timed out", quota.refresh_quota("codex"))
             self.assertIn("Cooldown", quota.refresh_quota("codex"))
             request.assert_called_once()
         self.assertEqual(quota.read_quotas(), {"codex": (pools, 1)})
-        with patch.object(quota, "request", return_value={"claude": {"left": 7, "resets": 8}}), patch("builtins.print"):
+        with patch.object(quota, "_run", return_value={"claude": {"left": 7, "resets": 8}}), patch("builtins.print"):
             self.assertEqual(cli.main(["refresh-quota", "claude"]), 0)
             self.assertEqual(cli.main(["refresh-quota", "claude"]), 1)
         saved, at = quota.read_quotas()["claude"]
@@ -94,17 +266,21 @@ for method in ("initialize", "initialized", "account/rateLimits/read"):
             child.communicate.side_effect = subprocess.TimeoutExpired("agy", 15)
             with self.assertRaises(subprocess.TimeoutExpired):
                 quota.request("antigravity")
+            child.communicate.assert_called_once_with(timeout=60)
+            if os.name == "nt":
+                self.assertEqual(spawn.call_args.kwargs["creationflags"], subprocess.CREATE_NO_WINDOW)
             stop.assert_called_once_with(child)
 
     def test_single_flight(self):
         started, release = threading.Event(), threading.Event()
 
-        def block(provider):
+        def block(provider, command):
             started.set()
             release.wait(3)
             return {"codex": {"left": 10, "resets": None}}
 
-        with patch.object(quota, "request", side_effect=block) as request:
+        store.atomic_json(self.root / "config.json", {"commands": {"codex": [sys.executable]}})
+        with patch.object(quota, "_run", side_effect=block) as request:
             worker = threading.Thread(target=quota.refresh_quota, args=("codex",))
             worker.start()
             try:

@@ -24,11 +24,11 @@ def merge(saved, codex, now):
             for name, (pools, at) in saved.items()}
 
 
-def refresh(quotas, now):
+def refresh(quotas, now, config=None):
     for provider in PROVIDERS:
         pools, at = quotas.get(provider, ({}, 0))
         if not pools or now - at > FRESH:
-            threading.Thread(target=refresh_quota, args=(provider,), daemon=True).start()
+            threading.Thread(target=refresh_quota, args=(provider,), kwargs={"config": config}, daemon=True).start()
 
 
 def snapshot(live, now):
@@ -37,7 +37,7 @@ def snapshot(live, now):
     return {"rows": rows, "quota": {k: v for pools, _ in quotas.values() for k, v in pools.items()}}, quotas
 
 
-def feed(interval=1.0):
+def feed(interval=1.0, config=None):
     asked = threading.Event()
 
     def listen():
@@ -53,7 +53,7 @@ def feed(interval=1.0):
         state, quotas = snapshot(live, now)
         if asked.is_set():
             asked.clear()
-            refresh(quotas, now)
+            refresh(quotas, now, config=config)
         if state != last:
             last = state
             print(json.dumps(state), flush=True)

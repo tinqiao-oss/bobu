@@ -52,11 +52,19 @@ Only weekly limits are shown. Antigravity has two pools: `antigravity` for Gemin
 
 Codex is asked through `codex app-server`, Antigravity through `agy usage --json` and Claude through `claude -p "/usage"`, which calls no model. These tools handle their own sign-in and may contact their providers. Each is asked at most once every five minutes, failed attempts included. A failed attempt keeps the last value.
 
+To use a different binary or wrapper, put an optional `config.json` in the [state folder](#privacy). Both `glancery feed` and `glancery refresh-quota` accept `--config <path>` to require a specific file instead.
+
+```json
+{"commands": {"claude": ["/absolute/path/to/wrapper", "--flag"], "codex": null}}
+```
+
+Start each command with an absolute path to an executable. On Windows, use an executable directly because batch files can change quoted arguments. Glancery appends the usual quota arguments. Use `null` to disable refreshes for a provider, or omit it to keep the usual lookup. An invalid or unreadable file, or a missing required file, blocks all quota commands.
+
 ## Privacy
 
 Glancery never reads credentials and sends nothing anywhere itself. Of the conversations it uses only the title, the times and whether a turn was interrupted. A title can reveal what a task is about.
 
-Its folder holds only the last quotas and the run files that other programs put there. It is `%LOCALAPPDATA%\glancery` on Windows, `~/Library/Application Support/glancery` on macOS and `~/.local/state/glancery` on Linux. Set `GLANCERY_HOME` to move this.
+Its folder holds the last quotas, the optional `config.json` and the run files that other programs put there. It is `%LOCALAPPDATA%\glancery` on Windows, `~/Library/Application Support/glancery` on macOS and `~/.local/state/glancery` on Linux. Set `GLANCERY_HOME` to move this.
 
 ## Development
 

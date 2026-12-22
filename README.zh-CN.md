@@ -52,11 +52,19 @@ glancery status
 
 Codex 通过 `codex app-server` 查询，Antigravity 用 `agy usage --json`，Claude 用 `claude -p "/usage"`，不调用模型。登录由这些工具自己处理，它们可能会连接各自的服务。每家最多五分钟查一次，失败也算一次。查询失败时保留上次的数值。
 
+如需改用其他可执行文件或包装脚本，可在[隐私](#隐私)一节的目录里放一个可选的 `config.json`。`glancery feed` 和 `glancery refresh-quota` 也支持 `--config <路径>` 来强制要求指定的配置文件。
+
+```json
+{"commands": {"claude": ["/absolute/path/to/wrapper", "--flag"], "codex": null}}
+```
+
+每条命令开头必须是可执行文件的绝对路径；Windows 下请直接填可执行文件，不要填 `.cmd` / `.bat`（批处理会破坏带引号的参数）。Glancery 会自动在后面补上原有的查询参数。填 `null` 表示禁用该项刷新，省略则保持默认查找。配置文件无效或不可读，或显式指定的配置文件不存在时，会拒绝运行所有额度命令。
+
 ## 隐私
 
 Glancery 不读取任何凭据，自己也不向外发送数据。对话内容只用到标题、时间和是否被打断。标题可能透露任务主题。
 
-本地目录里只有最近一次的额度，以及其他程序放进来的任务文件。位置是 Windows 的 `%LOCALAPPDATA%\glancery`、macOS 的 `~/Library/Application Support/glancery` 和 Linux 的 `~/.local/state/glancery`，可用 `GLANCERY_HOME` 更改。
+本地目录里保存最近一次的额度、可选的 `config.json`，以及其他程序放进来的任务文件。位置是 Windows 的 `%LOCALAPPDATA%\glancery`、macOS 的 `~/Library/Application Support/glancery` 和 Linux 的 `~/.local/state/glancery`，可用 `GLANCERY_HOME` 更改。
 
 ## 开发与许可
 

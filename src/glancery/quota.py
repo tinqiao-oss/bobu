@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import threading
 import time
@@ -16,9 +17,13 @@ from datetime import datetime
 from pathlib import Path
 
 from .paths import state_dir
-from .store import atomic_json, read_json, seconds
+from .store import atomic_json, read_json, reject_constant, seconds
 
 PROVIDERS = ("claude", "codex", "antigravity")
+_ARGS = {"codex": ["app-server"], "antigravity": ["usage", "--json"],
+         # A local command: it reports usage without calling a model.
+         "claude": ["-p", "/usage", "--no-session-persistence", "--strict-mcp-config",
+                    "--settings", '{"disableAllHooks": true}']}
 WEEK = 7 * 86400
 COOLDOWN = 300
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
@@ -85,7 +90,7 @@ def claude_reset(text, now):
 
 
 def parse_claude(text, now=None):
-    found = re.search(r"Current week \(all models\): (\d+(?:\.\d+)?)% used(?:\W+resets (.*))?", text)
+    found = re.search(r"Current week \(all models\): (\d+(?:\.\d+)?)% used(?:[^\n]*?\bresets ([^\n]*))?", text)
     if not found:
         raise ValueError("Missing the weekly line")
     return {"claude": pool(100 - float(found[1]), claude_reset(found[2] or "", now or time.time()))}
@@ -108,7 +113,66 @@ def read_quotas():
     return result
 
 
-def binary(provider):
+def _unique(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate config key")
+    return result
+
+
+def _read_config(config):
+    if config is not None and (not isinstance(config, (str, Path)) or not config):
+        raise ValueError("Expected a config path")
+    file = state_dir() / "config.json" if config is None else Path(config)
+    try:
+        before = os.lstat(file)
+    except FileNotFoundError:
+        if config is None:
+            return {}
+        raise
+    if not stat.S_ISREG(before.st_mode) or getattr(before, "st_file_attributes", 0) & 0x400:
+        raise ValueError("Expected a regular config file")
+
+    def opener(path, flags):
+        return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+
+    with open(file, "rb", opener=opener) as stream:
+        current = os.fstat(stream.fileno())
+        if not stat.S_ISREG(current.st_mode) or current.st_size > 65536:
+            raise ValueError("Invalid config file or size")
+        if before.st_ino and current.st_ino and not os.path.samestat(before, current):
+            raise ValueError("Config file changed while opening")
+        raw = stream.read(65537)
+    if len(raw) > 65536:
+        raise ValueError("Config file too large")
+    return json.loads(raw.decode("utf-8-sig"), parse_constant=reject_constant, object_pairs_hook=_unique)
+
+
+def _override(provider, config):
+    """A command prefix, [] for normal lookup, or None to disable refreshes."""
+    data = _read_config(config)
+    if not isinstance(data, dict) or data.keys() - {"commands"}:
+        raise ValueError("Expected only commands in config")
+    commands = data.get("commands", {})
+    if not isinstance(commands, dict) or commands.keys() - set(PROVIDERS):
+        raise ValueError("Expected commands for known providers")
+    for cmd in commands.values():
+        if cmd is None:
+            continue
+        if not isinstance(cmd, list) or not cmd or any(not isinstance(s, str) or "\x00" in s for s in cmd):
+            raise ValueError("Expected a non-empty command array of strings")
+        if not os.path.isabs(cmd[0]) or not Path(cmd[0]).is_file():
+            raise ValueError("Expected an absolute path to a command file")
+        if os.name == "nt" and cmd[0].lower().endswith((".cmd", ".bat")):
+            raise ValueError("Batch files cannot preserve quoted command arguments")
+    return commands.get(provider, [])
+
+
+def _command(provider, cmd):
+    if cmd is None:
+        raise ValueError(f"{provider} is disabled")
+    if cmd:
+        return [*cmd, *_ARGS[provider]]
     name = {"antigravity": "agy"}.get(provider, provider)
     if os.name == "nt":
         # Do not let a project-local executable shadow the CLI on PATH.
@@ -123,13 +187,14 @@ def binary(provider):
                     if file.is_file()), None)
     if not exe:
         raise FileNotFoundError(name)
-    args = [exe, *{"codex": ["app-server"], "agy": ["usage", "--json"],
-                   # A local command: it reports usage without calling a model.
-                   "claude": ["-p", "/usage", "--no-session-persistence", "--strict-mcp-config",
-                              "--settings", '{"disableAllHooks": true}']}[name]]
+    args = [exe, *_ARGS[provider]]
     if os.name == "nt" and exe.lower().endswith((".cmd", ".bat")):
         return [os.environ.get("COMSPEC", "cmd.exe"), "/d", "/c", *args]
     return args
+
+
+def binary(provider, config=None):
+    return _command(provider, _override(provider, config))
 
 
 def rpc(process):
@@ -164,7 +229,7 @@ def stop_tree(process):
         return
     if os.name == "nt":
         subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
     else:
         try:
             os.killpg(process.pid, signal.SIGKILL)
@@ -174,16 +239,21 @@ def stop_tree(process):
         process.kill()
 
 
-def request(provider):
+def request(provider, config=None):
+    return _run(provider, binary(provider, config=config))
+
+
+def _run(provider, command):
     # A neutral folder keeps project hooks and instructions out, and Claude's own variables
     # would make it act as part of the session that started us.
     state_dir().mkdir(parents=True, exist_ok=True)
     env = {k: v for k, v in os.environ.items() if k == "CLAUDE_CONFIG_DIR" or not k.startswith("CLAUDE")}
-    with subprocess.Popen(binary(provider), cwd=state_dir(), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL, start_new_session=os.name != "nt") as process:
+    with subprocess.Popen(command, cwd=state_dir(), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, start_new_session=os.name != "nt",
+                          creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0) as process:
         if provider != "codex":
             try:
-                raw, _ = process.communicate(timeout=30)
+                raw, _ = process.communicate(timeout=60)
             except subprocess.TimeoutExpired:
                 stop_tree(process)
                 raise
@@ -217,11 +287,17 @@ def request(provider):
         return result[0]
 
 
-def refresh_quota(provider):
+def refresh_quota(provider, config=None):
     """Return None when fresh data was saved, otherwise why not. Failures count towards the cooldown."""
     if not _LOCKS[provider].acquire(blocking=False):
         return "Refresh in progress"
     try:
+        try:
+            cmd = _override(provider, config)
+        except (OSError, ValueError, RecursionError) as error:
+            return f"Failed ({type(error).__name__}). Check the config file."
+        if cmd is None:
+            return "Disabled"
         with _GATE:
             attempts = read_json(state_dir() / "quota/attempts.json") or {}
             now = time.time()
@@ -229,7 +305,8 @@ def refresh_quota(provider):
                 return "Cooldown active"
             attempts[provider] = now
             atomic_json(state_dir() / "quota/attempts.json", attempts)
-        atomic_json(path(provider), {"at": time.time(), "pools": request(provider)})
+        command = _command(provider, cmd)
+        atomic_json(path(provider), {"at": time.time(), "pools": _run(provider, command)})
         return None
     except (TimeoutError, subprocess.TimeoutExpired):
         return "Timed out. Check the official CLI."
