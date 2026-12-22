@@ -60,7 +60,7 @@ glancery status
  "session": "01a29c48-…", "ended": 1800000300, "ok": false}
 ```
 
-开始时写 `title`、`pid` 和 `started`（Unix 时间）就够，结束时补上 `ended` 和 `ok`。失败的显示为 `failed`，成功的直接消失。进程没了却没有 `ended`，显示为 `lost`。`session` 填实际干活的 Codex 或 Antigravity 会话编号，避免同一件事列两次，型号也从那里取。其他会话可以自己写 `model`。旧文件由脚本自己清理。
+开始时写 `title`、`pid` 和 `started`（Unix 时间）就够，结束时补上 `ended` 和 `ok`。失败的显示为 `failed`，成功的直接消失。进程没了却没有 `ended`，显示为 `lost`。`session` 填实际干活的 Codex 或 Antigravity 会话编号，避免同一件事列两次。`model` 写型号，可以是 `gpt-6.3-astra` 这样的编号，也可以是名字，一开始就会显示；不写的话，等查到 `session` 的型号才显示。旧文件由脚本自己清理。
 
 ## 额度
 

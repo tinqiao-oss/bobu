@@ -562,6 +562,13 @@ class Models(Cases):
             found, = reader.rows(started + 5)
         self.assertEqual((found["id"], found["model"], "session" in found), ("run:r", "GPT 6.3 Astra", False))
 
+    def test_a_reported_run_can_name_it(self):
+        started = proc.process_started_at(os.getpid())
+        for given, shown in (("gpt-6.1-terra", "GPT 6.1 Terra"), ("Opus 5.6", "Opus 5.6"), (7, None)):
+            store.atomic_json(self.root / "runs/r.json", {"title": "Review", "pid": os.getpid(), "started": started + 1, "model": given})
+            found, = live.Runs().rows(started + 5)
+            self.assertEqual(found.get("model"), shown)
+
 
 class UnknownFormats(Cases):
     def odd(self, source):

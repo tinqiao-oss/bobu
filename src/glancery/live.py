@@ -739,7 +739,7 @@ class Runs:
             if state != "failed":
                 self.hide(data, state == "running" or now - since < SILENT)
             if state == "running" or now - since < DONE_FOR:
-                yield {**row("run", name, clean(data.get("title")) or "", state, since, model=clean(data.get("model"))),
+                yield {**row("run", name, clean(data.get("title")) or "", state, since, model=transcript.model_name(data.get("model"))),
                        "by": clean(data.get("by")) or "", "session": data.get("session")}
 
     def hide(self, data, wanted):

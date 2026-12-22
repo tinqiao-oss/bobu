@@ -60,7 +60,7 @@ A script that starts agents or other long jobs can show up too. It writes one sm
  "session": "01a29c48-…", "ended": 1800000300, "ok": false}
 ```
 
-`title`, `pid` and `started` (Unix time) are enough to begin with. `ended` and `ok` close the run. A failed one shows as `failed`, a successful one disappears. If the process is gone and there is no `ended`, the run shows as `lost`. `session` names the Codex or Antigravity session that does the work, so that it is not listed a second time and the run shows its model. For other sessions, `model` can name it. The script removes its old files itself.
+`title`, `pid` and `started` (Unix time) are enough to begin with. `ended` and `ok` close the run. A failed one shows as `failed`, a successful one disappears. If the process is gone and there is no `ended`, the run shows as `lost`. `session` names the Codex or Antigravity session that does the work, so that it is not listed a second time. `model` names the model from the start, as an id such as `gpt-6.3-astra` or as a name; without it, the run shows the model of its `session` once that is known. The script removes its old files itself.
 
 ## Quotas
 
