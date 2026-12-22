@@ -17,9 +17,18 @@ pub struct Feed {
     input: Arc<Mutex<Option<ChildStdin>>>,
 }
 
+/// The installer puts a Python runtime next to the program; otherwise `glancery` has to be on PATH.
+fn standard() -> Vec<String> {
+    let bundled = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("runtime").join("python.exe")));
+    match bundled.filter(|p| p.is_file()).and_then(|p| p.into_os_string().into_string().ok()) {
+        Some(python) => vec![python, "-m".into(), "glancery".into(), "feed".into()],
+        None => vec!["glancery".into(), "feed".into()],
+    }
+}
+
 /// `{"feed": ["C:/path/python.exe", "-m", "glancery", "feed"]}` overrides the command.
 fn command(config: &Option<PathBuf>) -> Option<Vec<String>> {
-    let default = || Some(vec!["glancery".into(), "feed".into()]);
+    let default = || Some(standard());
     let Some(path) = config else { return default() };
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,

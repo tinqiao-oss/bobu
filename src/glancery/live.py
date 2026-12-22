@@ -77,6 +77,9 @@ class Claude:
         self.pids = {}
         self.finished = {}
 
+    def present(self):
+        return (self.root / "projects").is_dir()
+
     def subagents(self, session, now):
         """Each subagent has a description file, which is marked when it ends."""
         found = []
@@ -232,6 +235,9 @@ class Codex:
         self.full_scan = 0
         self.week = None
 
+    def present(self):
+        return (self.root / "sessions").is_dir()
+
     def scan(self, now):
         """Two days of files every time, two weeks now and then for resumed sessions."""
         days = 2
@@ -316,6 +322,14 @@ class Antigravity:
         # Anything but a complete reply at the end means cancelled, failed or unknown.
         return "done" if steps and steps[0] == (self.REPLY, self.DONE) else "stopped"
 
+    @staticmethod
+    def indexes():
+        paths = (Path.home() / ".gemini" / name / "conversation_summaries.db" for name in ("antigravity", "antigravity-cli"))
+        return [path for path in paths if path.is_file()]
+
+    def present(self):
+        return bool(self.indexes())
+
     def missing(self, error):
         # Not when it is only busy.
         if "no such" in str(error):
@@ -325,10 +339,7 @@ class Antigravity:
         self.odd = False
         found, subs = {}, {}
         since = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(now - SILENT))
-        for name in ("antigravity", "antigravity-cli"):
-            path = Path.home() / ".gemini" / name / "conversation_summaries.db"
-            if not path.is_file():
-                continue
+        for path in self.indexes():
             try:
                 database = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.2)
                 try:
@@ -418,6 +429,10 @@ class Live:
         self.claude, self.codex, self.runs = Claude(), Codex(), Runs()
         self.sources = [self.runs, self.claude, self.codex, Antigravity()]
         self.odd = {}
+
+    def agents(self):
+        """The agents that were ever used on this computer."""
+        return [source.name for source in self.sources if hasattr(source, "present") and source.present()]
 
     def unreadable(self, now):
         """Agents whose files have looked unfamiliar for a while. One read may just catch a write halfway."""

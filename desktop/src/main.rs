@@ -13,11 +13,13 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 const WINDOW: (f64, f64) = (PANEL.0 + 2.0 * MARGIN, PANEL.1 + 2.0 * MARGIN);
+/// Of the entry in the list of programs that start with Windows.
+const NAME: &str = "Glancery";
 const HIDE_ANIMATION: Duration = Duration::from_millis(600);
 /// The pill always shows quotas, so they are asked for now and then without being opened.
 const REFRESH_EVERY: Duration = Duration::from_secs(30 * 60);
@@ -26,11 +28,12 @@ struct Shared {
     feed: Feed,
     reset: AtomicBool,
     pill_length: AtomicU32,
+    chinese: AtomicBool,
     /// Last payload sent to the page, for when it loads later than the first event.
     payload: Mutex<Value>,
 }
 
-fn payload(isl: &Island, data: &Option<Value>) -> Value {
+fn payload(isl: &Island, data: &Option<Value>, chinese: bool) -> Value {
     let view = match isl.view {
         View::Hidden => "hidden",
         View::Pill => "pill",
@@ -49,6 +52,7 @@ fn payload(isl: &Island, data: &Option<Value>) -> Value {
         "dragging": isl.dragging(),
         "bounds": (!isl.moving()).then(|| [x(a.left), y(a.top), x(a.right), y(bottom)]),
         "data": data,
+        "lang": if chinese { "zh" } else { "en" },
     })
 }
 
@@ -72,6 +76,36 @@ fn save_place(app: &AppHandle, isl: &Island) {
     let done = std::fs::create_dir_all(file.parent().unwrap()).and_then(|_| std::fs::write(&file, v.to_string()));
     if let Err(e) = done {
         eprintln!("could not save the position: {e}");
+    }
+}
+
+/// Tray menu entries: start with Windows, change language, reset the place, quit.
+fn labels(chinese: bool) -> [&'static str; 4] {
+    if chinese {
+        ["开机自动启动", "Switch to English", "回到屏幕顶部中间", "退出"]
+    } else {
+        ["Start with Windows", "切换到中文", "Move back to the top", "Quit"]
+    }
+}
+
+fn settings_file(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_config_dir().ok().map(|d| d.join("settings.json"))
+}
+
+fn load_chinese(app: &AppHandle) -> bool {
+    let saved = settings_file(app).and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+    match saved.as_ref().and_then(|v| v["language"].as_str()) {
+        Some(language) => language == "zh",
+        None => win::speaks_chinese(),
+    }
+}
+
+fn save_chinese(app: &AppHandle, chinese: bool) {
+    let Some(file) = settings_file(app) else { return };
+    let v = json!({"language": if chinese { "zh" } else { "en" }});
+    let done = std::fs::create_dir_all(file.parent().unwrap()).and_then(|_| std::fs::write(&file, v.to_string()));
+    if let Err(e) = done {
+        eprintln!("could not save the language: {e}");
     }
 }
 
@@ -109,12 +143,16 @@ fn run_loop(app: AppHandle, hwnd: win::Handle, toggle: win::Handle) {
     let mut hide_at: Option<Instant> = None;
     let mut sent = Value::Null;
     let mut shown_at = (f64::NAN, f64::NAN);
+    let quit = win::quit_event();
 
     loop {
         if isl.moving() {
             win::next_frame();
         } else {
             std::thread::sleep(Duration::from_millis(if isl.view == View::Open { 16 } else { 33 }));
+        }
+        if win::signalled(quit.0) {
+            return app.exit(0);
         }
         let now = Instant::now();
         let (x, y) = win::cursor();
@@ -157,7 +195,7 @@ fn run_loop(app: AppHandle, hwnd: win::Handle, toggle: win::Handle) {
             shown_at = isl.center;
             win::show(hwnd, isl.center, WINDOW, isl.screen.scale);
         }
-        let next = payload(&isl, &data);
+        let next = payload(&isl, &data, shared.chinese.load(Relaxed));
         if next != sent {
             if next["view"] != sent["view"] {
                 if isl.view == View::Hidden {
@@ -184,6 +222,10 @@ fn run_loop(app: AppHandle, hwnd: win::Handle, toggle: win::Handle) {
 }
 
 fn main() {
+    // For the installer, which cannot replace a running program.
+    if std::env::args().nth(1).as_deref() == Some("--quit") {
+        return win::quit_running();
+    }
     // A second start opens the running one and exits.
     let Some(toggle) = win::single_instance() else { return };
 
@@ -195,6 +237,7 @@ fn main() {
                 feed: Feed::start(config),
                 reset: AtomicBool::new(false),
                 pill_length: AtomicU32::new(120),
+                chinese: AtomicBool::new(load_chinese(app.handle())),
                 payload: Mutex::new(Value::Null),
             });
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
@@ -213,14 +256,30 @@ fn main() {
             let hwnd = win::Handle(window.hwnd()?.0 as _);
             win::prepare(hwnd.0);
 
-            let reset = MenuItem::with_id(app, "reset", "回到屏幕顶部中间", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&reset, &quit])?;
+            let text = labels(app.state::<Shared>().chinese.load(Relaxed));
+            let start = CheckMenuItem::with_id(app, "start", text[0], true, win::starts_with_windows(NAME), None::<&str>)?;
+            let language = MenuItem::with_id(app, "language", text[1], true, None::<&str>)?;
+            let reset = MenuItem::with_id(app, "reset", text[2], true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", text[3], true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&start, &language, &reset, &quit])?;
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().expect("bundled icon").clone())
                 .tooltip("Glancery")
                 .menu(&menu)
                 .on_menu_event(move |app, e| match e.id().as_ref() {
+                    "start" => {
+                        if !win::start_with_windows(NAME, !win::starts_with_windows(NAME)) {
+                            eprintln!("could not change the start with Windows");
+                        }
+                        let _ = start.set_checked(win::starts_with_windows(NAME));
+                    }
+                    "language" => {
+                        let chinese = !app.state::<Shared>().chinese.fetch_xor(true, Relaxed);
+                        save_chinese(app, chinese);
+                        let text = labels(chinese);
+                        let _ = start.set_text(text[0]).and_then(|_| language.set_text(text[1]))
+                            .and_then(|_| reset.set_text(text[2])).and_then(|_| quit.set_text(text[3]));
+                    }
                     "reset" => app.state::<Shared>().reset.store(true, Relaxed),
                     "quit" => app.exit(0),
                     _ => {}

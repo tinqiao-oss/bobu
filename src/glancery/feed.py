@@ -35,6 +35,7 @@ def snapshot(live, now):
     rows = live.rows(now)
     quotas = merge(read_quotas(), live.codex.week, now)
     return {
+        "agents": live.agents(),
         "rows": rows,
         # Codex sessions renew theirs all the time, so whole minutes are enough.
         "quota": {k: {**v, "at": int(at // 60 * 60)} for pools, at in quotas.values() for k, v in pools.items()},

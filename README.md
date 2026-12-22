@@ -7,7 +7,17 @@ It installs no hooks and changes no agent configuration. It has two parts:
 - `glancery`, a Python 3.10+ package without dependencies, reads the state.
 - The [desktop island](desktop/README.md) shows it. Windows only for now.
 
-## Use
+## Install on Windows
+
+The installer needs no Python and no administrator rights, and offers to start Glancery with Windows. It is not signed, so Windows may warn about an unknown publisher. Build it with [Rust](https://rustup.rs) and [Inno Setup 6](https://jrsoftware.org/isdl.php):
+
+```sh
+python installer/build.py
+```
+
+It bundles the Python that runs this script. Uninstalling keeps the last quotas and the settings.
+
+## Use without the island
 
 ```sh
 python -m pip install .
@@ -19,10 +29,13 @@ glancery status
 - `glancery refresh-quota [claude|codex|antigravity]` asks the official command-line tools for current quotas.
 
 ```json
-{"rows": [{"id": "claude:…", "source": "claude", "title": "Fix the build", "state": "running", "since": 1800000000}],
+{"agents": ["claude", "codex"],
+ "rows": [{"id": "claude:…", "source": "claude", "title": "Fix the build", "state": "running", "since": 1800000000}],
  "quota": {"claude": {"left": 87.5, "resets": 1800400000, "at": 1799999940}},
  "unreadable": {"state": [], "quota": []}}
 ```
+
+`agents` lists those that were ever used on this computer.
 
 A state is `running`, `waiting`, `done` or `stopped`, or for [reported runs](#report-your-own-runs) `running`, `failed` or `lost`. Finished and failed ones are listed for ten minutes.
 

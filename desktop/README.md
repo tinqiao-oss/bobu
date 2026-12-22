@@ -3,8 +3,8 @@
 A small liquid-glass island on the desktop. It shows which agent waits for you, what just
 finished, what is running and how much of each weekly quota is left. Windows only for now.
 
-It runs `glancery feed`, which changes no agent configuration. If `glancery`
-is not on `PATH`, name the command in `%APPDATA%\dev.glancery.desktop\config.json`:
+It runs `glancery feed`, which changes no agent configuration. The [installer](../README.md#install-on-windows) brings
+that along. Without it, if `glancery` is not on `PATH`, name the command in `%APPDATA%\dev.glancery.desktop\config.json`:
 
 ```json
 {"feed": ["C:/path/to/python.exe", "-m", "glancery", "feed"]}
@@ -35,7 +35,9 @@ an agent's state or quota can no longer be read, usually because an update chang
   - A reported run is shown next to the agent that started it. If that is unknown, it counts for the agent that its `by` names,
     such as `Review · GPT`; without one it appears only in the open panel.
 - It hides from full-screen windows and does not open while a mouse button is held.
-- Quit from the tray icon.
+- An agent that was never used on this computer is left out.
+- The tray menu starts it with Windows, switches between English and Chinese, moves it back to the top and quits.
+  At first it is Chinese if the display language or the region of Windows is.
 
 The glass bends and blurs the pixels behind the window. They are read from the screen only while
 the island is visible, used by the shader and dropped; nothing is stored or sent. To avoid

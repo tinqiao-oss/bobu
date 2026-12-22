@@ -53,13 +53,32 @@ const WEEK = 7 * 86400;
 // Quotas are refreshed every half hour, so by then something failed twice.
 const STALE = 3600;
 const SVG = 'http://www.w3.org/2000/svg';
-// What each state is called in the panel heading, before the time.
-const STATE = { waiting: '在等你', failed: '失败了', lost: '断了', done: '做完了', stopped: '停下了' };
+const TEXT = {
+  zh: {
+    states: { waiting: '在等你', failed: '失败了', lost: '断了', done: '做完了', stopped: '停下了' },
+    minutes: (n) => `${n} 分`, hours: (n) => `${n} 时`, days: (n) => `${n} 天`,
+    old: (hours) => (hours < 36 ? `${hours} 小时前` : `${Math.round(hours / 24)} 天前`),
+    left: '本周额度还剩', resets: '离重置', running: '进行中', idle: '空闲', task: '任务',
+    tasks: (n) => `${n} 个任务正在运行`, none: '当前没有任务', more: (n) => `还有 ${n} 个`,
+    noData: '没有数据', offline: '没连上 glancery', noAgents: '没有找到支持的智能体',
+    state: '状态', quota: '额度', and: '和', comma: '、', unreadable: (what) => `读不到 ${what}，格式可能变了`,
+  },
+  en: {
+    states: { waiting: 'needs you', failed: 'failed', lost: 'was cut off', done: 'finished', stopped: 'stopped' },
+    minutes: (n) => `${n} min`, hours: (n) => `${n} h`, days: (n) => `${n} d`,
+    old: (hours) => (hours < 36 ? `${hours} h ago` : `${Math.round(hours / 24)} d ago`),
+    left: 'Left this week', resets: 'Resets in', running: 'Running', idle: 'Idle', task: 'Task',
+    tasks: (n) => (n === 1 ? '1 task running' : `${n} tasks running`), none: 'Nothing running', more: (n) => `${n} more`,
+    noData: 'No data', offline: 'Not connected to glancery', noAgents: 'No agent found',
+    state: 'status', quota: 'quota', and: '/', comma: ', ', unreadable: (what) => `Can’t read ${what} (new format?)`,
+  },
+};
+let t = TEXT.en;
 
 function ago(since) {
   const minutes = Math.floor(Math.max(0, Date.now() / 1000 - since) / 60);
-  if (minutes < 60) return `${Math.max(1, minutes)} 分`;
-  return `${Math.floor(minutes / 60)} 时 ${minutes % 60} 分`;
+  if (minutes < 60) return t.minutes(Math.max(1, minutes));
+  return `${t.hours(Math.floor(minutes / 60))} ${t.minutes(minutes % 60)}`;
 }
 
 function agentOf(row) {
@@ -86,14 +105,14 @@ function chips(rows) {
 function line(row) {
   const li = el('li'), agent = agentOf(row), running = row.state === 'running';
   li.append(agent ? logo(agent) : el('i'), el('span', 'name', [row.by, row.title].filter(Boolean).join(' · ')), ...chips([row]),
-    el('span', `soft ${row.state}`, running ? ago(row.since) : STATE[row.state]));
+    el('span', `soft ${row.state}`, running ? ago(row.since) : t.states[row.state]));
   return li;
 }
 
 function until(seconds) {
-  if (seconds >= 36 * 3600) return `${Math.round(seconds / 86400)} 天`;
-  if (seconds >= 3600) return `${Math.round(seconds / 3600)} 时`;
-  return `${Math.max(1, Math.round(seconds / 60))} 分`;
+  if (seconds >= 36 * 3600) return t.days(Math.round(seconds / 86400));
+  if (seconds >= 3600) return t.hours(Math.round(seconds / 3600));
+  return t.minutes(Math.max(1, Math.round(seconds / 60)));
 }
 
 // How much of the week is left, in percent; a pool without a reset time counts as on pace.
@@ -157,39 +176,44 @@ function quotaRow(key, agent, pool) {
   const age = pool ? Date.now() / 1000 - pool.at : 0, old = age > STALE;
   if (old) li.classList.add('stale');
   li.append(logo(agent), bar, el('span', 'left', pool ? `${Math.round(pool.left)}%` : '—'),
-    el('span', 'time soft', old ? `${until(age).replace('时', '小时')}前` : rest === null ? '' : until(rest)));
+    el('span', 'time soft', old ? t.old(Math.round(age / 3600)) : rest === null ? '' : until(rest)));
   return li;
 }
 
 // Which agents the feed no longer understands, most likely because an update changed their files.
 function notice({ state = [], quota = [] } = {}) {
   const parts = Object.keys(AGENTS).flatMap((k) => {
-    const what = [state.includes(k) && '状态', quota.includes(k) && '额度'].filter(Boolean).join('和');
+    const what = [state.includes(k) && t.state, quota.includes(k) && t.quota].filter(Boolean).join(t.and);
     return what ? `${AGENTS[k][0]} ${what}` : [];
   });
-  return parts.length ? [el('li', 'notice', `读不到 ${parts.join('、')}，格式可能变了`)] : [];
+  return parts.length ? [el('li', 'notice', t.unreadable(parts.join(t.comma)))] : [];
 }
 
-function render({ edge, data }) {
+function render({ edge, data, lang }) {
+  t = TEXT[lang] ?? TEXT.en;
+  document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
   const rows = data?.rows ?? [];
+  // Agents that were never used here stay away, unless there are none at all.
+  const used = Object.keys(AGENTS).filter((k) => data?.agents?.includes(k) || rows.some((r) => agentOf(r) === k));
+  const mine = used.length ? used : Object.keys(AGENTS);
   const running = rows.filter((r) => r.state === 'running');
   const top = rows.find((r) => r.state !== 'running');
   const state = top?.state ?? 'calm';
 
   const tall = edge === 'left' || edge === 'right', agents = $('agents');
   $('pill').className = tall ? 'tall' : '';
-  agents.replaceChildren(...Object.keys(AGENTS).map((k) => badge(k, rows.filter((r) => agentOf(r) === k), data?.quota[k])));
+  agents.replaceChildren(...mine.map((k) => badge(k, rows.filter((r) => agentOf(r) === k), data?.quota[k])));
   const length = Math.ceil(tall ? agents.offsetHeight : agents.offsetWidth) + 16;
   if (length !== fitted) invoke('fit', { length: fitted = length });
 
   const label = $('label');
   label.className = state;
   const who = top && agentOf(top);
-  label.replaceChildren(...(top ? [who ? logo(who) : el('i', `dot ${state}`)] : []), !data ? '没有数据'
-    : top ? `${top.by || (who ? '' : '任务')} ${STATE[state]} · ${ago(top.since)}` : running.length ? '进行中' : '空闲');
+  label.replaceChildren(...(top ? [who ? logo(who) : el('i', `dot ${state}`)] : []), !data ? t.noData
+    : top ? `${top.by || (who ? '' : t.task)} ${t.states[state]} · ${ago(top.since)}` : running.length ? t.running : t.idle);
   if (top) label.append(...chips([top]));
-  $('title').textContent = !data ? '没连上 glancery' : top ? top.title
-    : running.length ? `${running.length} 个任务正在运行` : '当前没有任务';
+  $('title').textContent = !data ? t.offline : top ? top.title
+    : running.length ? t.tasks(running.length) : used.length ? t.none : t.noAgents;
 
   const rest = rows.filter((r) => r !== top);
   const note = notice(data?.unreadable), lines = 3 - note.length;
@@ -198,12 +222,13 @@ function render({ edge, data }) {
   const items = rest.slice(0, fits).map(line);
   if (rest.length > fits) {
     const more = el('li');
-    more.append(el('span', 'more', `还有 ${rest.length - fits} 个`));
+    more.append(el('span', 'more', t.more(rest.length - fits)));
     items.push(more);
   }
   $('running').replaceChildren(...items, ...note);
 
-  $('quota').replaceChildren(...POOLS.map(([key, agent]) => quotaRow(key, agent, data?.quota[key])));
+  [$('left').textContent, $('resets').textContent] = [t.left, t.resets];
+  $('quota').replaceChildren(...POOLS.filter(([key]) => mine.includes(key.split('_')[0])).map(([key, agent]) => quotaRow(key, agent, data?.quota[key])));
 }
 
 function step(dt) {
@@ -238,10 +263,10 @@ function layout() {
   $('panel').style.opacity = Math.max(0, (p - 0.35) / 0.65);
 }
 
-function tick(t) {
+function tick(time) {
   // Fixed small steps keep the spring stable when a frame is late.
-  let rest = Math.min(0.05, last ? (t - last) / 1000 : 1 / 60), moving = false;
-  last = t;
+  let rest = Math.min(0.05, last ? (time - last) / 1000 : 1 / 60), moving = false;
+  last = time;
   for (; rest > 0; rest -= 1 / 240) moving = step(Math.min(rest, 1 / 240));
   layout();
   if (moving || frameDirty) glass.draw(now, bounds, edge === 'free');

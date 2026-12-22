@@ -392,6 +392,17 @@ class Feed(Cases):
         self.assertEqual({k: v["left"] for k, v in state["quota"].items()},
                          {"codex": 5, "antigravity": 1, "antigravity_claude": 2})
 
+    def test_lists_only_the_agents_in_use(self):
+        reader = live.Live()
+        self.assertEqual(reader.agents(), [])
+        (self.home / ".codex/sessions").mkdir(parents=True)
+        self.assertEqual(reader.agents(), ["codex"])
+        (self.home / ".claude/projects").mkdir(parents=True)
+        index = self.home / ".gemini/antigravity-cli/conversation_summaries.db"
+        index.parent.mkdir(parents=True)
+        index.touch()
+        self.assertEqual(reader.agents(), ["claude", "codex", "antigravity"])
+
     def test_unreadable_quotas(self):
         pools = {"claude": {"left": 40, "resets": None}}
         store.atomic_json(quota.path("claude"), {"at": NOW - 90, "pools": pools, "unreadable": NOW - 5})
@@ -417,7 +428,7 @@ class Feed(Cases):
                                   "from glancery.cli import main; main(['feed'])"],
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         try:
-            self.assertEqual(json.loads(child.stdout.readline()), {"rows": [], "quota": {}, "unreadable": {"state": [], "quota": []}})
+            self.assertEqual(json.loads(child.stdout.readline()), {"agents": [], "rows": [], "quota": {}, "unreadable": {"state": [], "quota": []}})
             child.stdin.close()
             self.assertEqual(child.wait(5), 0)
         finally:

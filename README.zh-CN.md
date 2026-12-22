@@ -7,7 +7,17 @@
 - `glancery` 是 Python 包，负责读取状态，需要 Python 3.10 或更高版本，没有其他依赖。
 - [桌面小窗](desktop/README.md)负责显示，目前只支持 Windows。
 
-## 使用
+## 在 Windows 上安装
+
+安装包自带运行环境，不需要另装 Python，也不需要管理员权限，安装时可以选择开机自动启动。它没有签名，Windows 可能提示「未知发布者」。生成安装包需要 [Rust](https://rustup.rs) 和 [Inno Setup 6](https://jrsoftware.org/isdl.php)：
+
+```sh
+python installer/build.py
+```
+
+运行这个脚本的 Python 会被打包进去。卸载时保留最近的额度和设置。
+
+## 不用小窗时
 
 ```sh
 python -m pip install .
@@ -19,10 +29,13 @@ glancery status
 - `glancery refresh-quota [claude|codex|antigravity]` 通过官方命令行工具查询当前额度。
 
 ```json
-{"rows": [{"id": "claude:…", "source": "claude", "title": "修复构建", "state": "running", "since": 1800000000}],
+{"agents": ["claude", "codex"],
+ "rows": [{"id": "claude:…", "source": "claude", "title": "修复构建", "state": "running", "since": 1800000000}],
  "quota": {"claude": {"left": 87.5, "resets": 1800400000, "at": 1799999940}},
  "unreadable": {"state": [], "quota": []}}
 ```
+
+`agents` 是这台电脑上用过的智能体。
 
 `state` 有四种：`running` 在跑，`waiting` 在等你，`done` 刚做完（保留十分钟），`stopped` 停下了。[自己上报的任务](#上报自己的任务)另有 `failed` 失败和 `lost` 中途断了，同样保留十分钟。
 

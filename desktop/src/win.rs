@@ -4,6 +4,8 @@ use crate::island::{Rect, Screen};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Dwm::DwmFlush;
 use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::Globalization::*;
+use windows_sys::Win32::System::Registry::*;
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::HiDpi::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
@@ -16,6 +18,68 @@ unsafe impl Send for Handle {}
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
+}
+
+const QUIT: &str = "Local\\GlanceryDesktopQuit";
+
+/// Signalled when an installer wants this instance to end.
+pub fn quit_event() -> Handle {
+    unsafe { Handle(CreateEventW(null(), 0, 0, wide(QUIT).as_ptr())) }
+}
+
+/// Ask the running instance to end and wait until it has.
+pub fn quit_running() {
+    let open = || unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, wide(QUIT).as_ptr()) };
+    for _ in 0..50 {
+        let event = open();
+        if event.is_null() {
+            break;
+        }
+        unsafe {
+            SetEvent(event);
+            CloseHandle(event);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    // Its feed ends right after it and still holds the runtime files for a moment.
+    std::thread::sleep(std::time::Duration::from_millis(700));
+}
+
+/// Chinese when either the display language or the region is.
+pub fn speaks_chinese() -> bool {
+    let mut name = [0u16; 85];
+    let region = unsafe { GetUserDefaultLocaleName(name.as_mut_ptr(), name.len() as i32) } > 2
+        && String::from_utf16_lossy(&name[..2]).eq_ignore_ascii_case("zh");
+    region || unsafe { GetUserDefaultUILanguage() } & 0x3ff == 4
+}
+
+const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+
+/// Whether this very program starts when the user signs in.
+pub fn starts_with_windows(name: &str) -> bool {
+    let mut value = [0u16; 1024];
+    let mut size = size_of_val(&value) as u32;
+    let found = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, wide(RUN).as_ptr(), wide(name).as_ptr(), RRF_RT_REG_SZ, null_mut(),
+                     value.as_mut_ptr().cast(), &mut size)
+    };
+    let end = value.iter().position(|c| *c == 0).unwrap_or(0);
+    found == ERROR_SUCCESS && command_line().is_some_and(|c| c.eq_ignore_ascii_case(&String::from_utf16_lossy(&value[..end])))
+}
+
+pub fn start_with_windows(name: &str, on: bool) -> bool {
+    unsafe {
+        if !on {
+            return RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(RUN).as_ptr(), wide(name).as_ptr()) == ERROR_SUCCESS;
+        }
+        let Some(command) = command_line().map(|c| wide(&c)) else { return false };
+        RegSetKeyValueW(HKEY_CURRENT_USER, wide(RUN).as_ptr(), wide(name).as_ptr(), REG_SZ, command.as_ptr().cast(),
+                        (command.len() * 2) as u32) == ERROR_SUCCESS
+    }
+}
+
+fn command_line() -> Option<String> {
+    Some(format!("\"{}\"", std::env::current_exe().ok()?.to_str()?))
 }
 
 /// None when another instance is running; that one is told to open.
@@ -211,10 +275,20 @@ fn halve(src: &[u8], w: usize, h: usize) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn autostart_can_be_switched() {
+        let name = format!("GlanceryTest{}", std::process::id());
+        assert!(!starts_with_windows(&name));
+        assert!(start_with_windows(&name, true) && starts_with_windows(&name));
+        assert!(start_with_windows(&name, false) && !starts_with_windows(&name));
+    }
+
     #[test]
     fn halve_averages_and_swaps_channels() {
         let px = |b, g, r| [b, g, r, 0u8];
         let src: Vec<u8> = [px(0, 10, 100), px(4, 10, 200), px(8, 10, 100), px(12, 10, 200)].concat();
-        assert_eq!(super::halve(&src, 2, 2), [1, 0, 0, 0, 1, 0, 0, 0, 150, 10, 6, 255]);
+        assert_eq!(halve(&src, 2, 2), [1, 0, 0, 0, 1, 0, 0, 0, 150, 10, 6, 255]);
     }
 }
