@@ -1,6 +1,6 @@
 # Glancery
 
-一眼看清本机上哪个编程智能体在等你、哪些任务在跑、每周额度够不够用。支持 Claude Code、OpenAI Codex 和 Google Antigravity。
+一眼看清本机上哪个编程智能体在等你、哪些任务在跑、每周额度够不够用。支持 Claude Code、OpenAI Codex、Google Antigravity 和 Grok Build。
 
 不装钩子，也不改这些工具的任何配置。分两部分：
 
@@ -46,6 +46,7 @@ glancery status
 - Claude Code：从 `~/.claude/sessions/*.json` 读取忙碌、等待你和空闲状态。
 - Codex：从会话记录读取任务的开始与结束，以及周额度。它不记录是否在等待批准，等待时仍显示为在跑。
 - Antigravity：从会话索引读取最后活动时间和是否还有东西在跑，从对话自己的数据库读取最后几步的状态。没有给出完整回复就结束的，比如被取消或出错，显示为停下。
+- Grok：从 `~/.grok/active_sessions.json` 读取打开着的会话，从会话的 `events.jsonl` 读取每一轮的开始与结束、等待批准和向你提问。用 `-p` 运行的不显示。
 
 这些记录的格式都没有官方文档，工具升级后可能失效。读不懂时会写进 `unreadable`：`state` 是状态文件连续一分钟对不上的工具，`quota` 是最近一次额度答复认不出的工具。格式没变、只是意思变了的，发现不了。额度里的 `at` 是读到它的时间。
 
@@ -62,7 +63,7 @@ glancery status
 
 ## 额度
 
-只显示每周额度。Antigravity 有两份：`antigravity` 是 Gemini 模型的，`antigravity_claude` 是其中 Claude 和 GPT 模型共用的。
+只显示每周额度。Grok 的暂时没有，因为 `grok usage --json` 还不提供。Antigravity 有两份：`antigravity` 是 Gemini 模型的，`antigravity_claude` 是其中 Claude 和 GPT 模型共用的。
 
 Codex 通过 `codex app-server` 查询，Antigravity 用 `agy usage --json`，Claude 用 `claude -p "/usage"`，不调用模型。登录由这些工具自己处理，它们可能会连接各自的服务。每家最多五分钟查一次，失败也算一次。查询失败时保留上次的数值。
 

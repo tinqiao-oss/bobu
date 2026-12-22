@@ -20,7 +20,7 @@ def iso(stamp):
 class Cases(LocalCase):
     def setUp(self):
         super().setUp()
-        for key in ("CLAUDE_CONFIG_DIR", "CODEX_HOME"):
+        for key in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME"):
             if key in os.environ:
                 self.addCleanup(os.environ.__setitem__, key, os.environ.pop(key))
 
@@ -211,7 +211,104 @@ class AntigravitySessions(Cases):
         self.assertEqual([r["subs"] for r in found if "subs" in r], [[{"source": "antigravity", "title": "browser"}]])
         rows = {r["id"][12:]: (r["title"], r["state"], NOW - r["since"]) for r in found}
         self.assertEqual(rows, {"run": ("Title", "running", 80), "long": ("Audit", "running", 800),
-                                "quiet": ("Gemini · site", "stopped", 90)})
+                                "quiet": ("Antigravity · site", "stopped", 90)})
+
+
+class GrokSessions(Cases):
+    """In the forms that Grok Build 1.0.92 wrote."""
+
+    ASK = [("permission_requested", {"tool_name": "run_terminal_command"})]
+    ANSWER = [("permission_resolved", {"tool_name": "run_terminal_command", "decision": "allow", "wait_ms": 1})]
+    QUESTION = [("tool_started", {"tool_name": "ask_user_question"}), *ASK, *ANSWER]
+    CTRL_C = {"outcome": "cancelled", "cancellation_category": "mid_turn_abort", "cancellation_context": {"trigger": "ctrl_c"}}
+
+    def setUp(self):
+        super().setUp()
+        self.root, self.active = self.home / ".grok", []
+
+    def session(self, sid, *events, pid=None, opened=99, **summary):
+        """Events are (type, age) or (type, fields), the latter 10 seconds old."""
+        folder = self.root / "sessions/E%3A%5Cwork" / sid
+        store.atomic_json(folder / "summary.json", {"info": {"id": sid}, "session_summary": "", "num_messages": 0, **summary})
+        lines = [{"ts": iso(NOW - (more if type(more) is int else 10)), "type": kind, **({} if type(more) is int else more)}
+                 for kind, more in events]
+        if lines:
+            (folder / "events.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+        if pid != 0:
+            self.active.append({"session_id": sid, "pid": pid or os.getpid(), "cwd": "E:\\work\\site",
+                                "opened_at": time.strftime("%Y-%m-%dT%H:%M:%S.581514100Z", time.gmtime(NOW - opened))})
+        store.atomic_json(self.root / "active_sessions.json", self.active)
+        return folder
+
+    def rows(self, reader=None):
+        with patch("glancery.proc.process_started_at", lambda pid: NOW - 100 if pid == os.getpid() else None):
+            return {r["id"][5:]: r for r in (reader or live.Grok()).rows(NOW) if r["state"] != "idle"}
+
+    def test_states_and_times(self):
+        start = "turn_started", 60
+        ended = {"outcome": "completed"}
+        self.session("run", start, *self.ASK, *self.ANSWER, generated_title="Fix it")
+        self.session("ask", start, *self.ASK)
+        self.session("both", start, *self.ASK, *self.ASK, *self.ANSWER)
+        self.session("question", start, *self.QUESTION)
+        self.session("answered", start, *self.QUESTION, ("tool_completed", {"tool_name": "ask_user_question"}))
+        self.session("done", start, ("turn_ended", ended))
+        self.session("again", start, *self.ASK, ("turn_ended", ended), ("turn_started", 5))
+        self.session("cancelled", start, *self.ASK, ("turn_ended", self.CTRL_C))
+        self.session("error", start, ("turn_ended", {"outcome": "error"}))
+        self.session("new")
+        rows = self.rows()
+        self.assertEqual({k: (r["state"], NOW - r["since"]) for k, r in rows.items()}, {
+            "run": ("running", 60), "ask": ("waiting", 10), "both": ("waiting", 10), "question": ("waiting", 10),
+            "answered": ("running", 60), "done": ("done", 10), "again": ("running", 5), "error": ("stopped", 10)})
+        self.assertEqual((rows["run"]["title"], rows["ask"]["title"]), ("Fix it", "Grok · site"))
+
+    def test_only_open_interactive_sessions(self):
+        self.session("dead", ("turn_started", 60), pid=2**31 - 5)
+        self.session("reused", ("turn_started", 160), opened=200)
+        self.session("closed", ("turn_started", 60), pid=0)
+        self.session("script", ("turn_started", 60), session_kind="headless")
+        # Killed during a turn and opened again.
+        self.session("resumed", ("turn_started", 90), opened=50)
+        self.assertEqual(self.rows(), {})
+
+    def test_follows_a_growing_file(self):
+        reader = live.Grok()
+        folder = self.session("a", ("turn_started", 60))
+        self.assertEqual(self.rows(reader)["a"]["state"], "running")
+        with open(folder / "events.jsonl", "a", encoding="utf-8") as stream:
+            stream.write('{"ts": "%s", "type": "turn_ended", ' % iso(NOW - 3))
+            stream.flush()
+            self.assertEqual(self.rows(reader)["a"]["state"], "running")
+            stream.write('"outcome": "completed"}\n')
+        self.assertEqual(self.rows(reader)["a"]["state"], "done")
+
+    def test_running_subagents(self):
+        folder = self.session("a", ("turn_started", 60))
+        for name, *events in (("b", ("turn_started", 30)), ("c", ("turn_started", 30), ("turn_ended", {"outcome": "completed"}))):
+            self.session(name, *events, pid=0, session_kind="subagent", session_summary=name)
+            (folder / "subagents" / name).mkdir(parents=True)
+        self.assertEqual(self.rows()["a"]["subs"], [{"source": "grok", "title": "b"}])
+
+    def test_unknown_formats(self):
+        def odd():
+            reader = live.Grok()
+            self.rows(reader)
+            return reader.odd
+
+        self.assertFalse(odd())
+        self.session("new")
+        self.assertFalse(odd())
+        self.session("a", ("turn_started", 5))
+        self.assertFalse(odd())
+        self.session("b", num_messages=3)
+        self.assertTrue(odd())
+        self.active = []
+        self.session("c", ("turn_begun", 5))
+        self.assertTrue(odd())
+        for content in ({"sessions": []}, [{"id": "a"}]):
+            store.atomic_json(self.root / "active_sessions.json", content)
+            self.assertTrue(odd())
 
 
 class ReportedRuns(Cases):
@@ -401,7 +498,8 @@ class Feed(Cases):
         index = self.home / ".gemini/antigravity-cli/conversation_summaries.db"
         index.parent.mkdir(parents=True)
         index.touch()
-        self.assertEqual(reader.agents(), ["claude", "codex", "antigravity"])
+        (self.home / ".grok/sessions").mkdir(parents=True)
+        self.assertEqual(reader.agents(), ["claude", "codex", "antigravity", "grok"])
 
     def test_unreadable_quotas(self):
         pools = {"claude": {"left": 40, "resets": None}}

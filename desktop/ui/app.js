@@ -46,8 +46,10 @@ let fitted = 0;
 const AGENTS = {
   claude: ['Claude', 'claude', /claude/i],
   codex: ['Codex', 'openai', /codex|gpt/i],
-  antigravity: ['Gemini', 'gemini', /gemini|antigravity/i],
+  antigravity: ['Antigravity', 'antigravity', /gemini|antigravity/i],
+  grok: ['Grok', 'grok', /grok/i],
 };
+// Grok does not tell its quota outside its own window.
 const POOLS = [['claude', 'claude'], ['codex', 'codex'], ['antigravity', 'antigravity'], ['antigravity_claude', 'claude']];
 const WEEK = 7 * 86400;
 // Quotas are refreshed every half hour, so by then something failed twice.
@@ -228,8 +230,9 @@ function render({ edge, data, lang }) {
   }
   $('running').replaceChildren(...items, ...note);
 
-  [$('left').textContent, $('resets').textContent] = [t.left, t.resets];
-  $('quota').replaceChildren(...POOLS.filter(([key]) => mine.includes(key.split('_')[0])).map(([key, agent]) => quotaRow(key, agent, data?.quota[key])));
+  const pools = POOLS.filter(([key]) => mine.includes(key.split('_')[0]));
+  [$('left').textContent, $('resets').textContent] = pools.length ? [t.left, t.resets] : ['', ''];
+  $('quota').replaceChildren(...pools.map(([key, agent]) => quotaRow(key, agent, data?.quota[key])));
 }
 
 function step(dt) {

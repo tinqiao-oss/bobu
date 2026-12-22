@@ -24,14 +24,15 @@ an agent's state or quota can no longer be read, usually because an update chang
 - Drag the open panel anywhere. Let go near an edge and it attaches there, and opens from that edge from then on.
   Let go in the open and it floats as a pill; rest the cursor on it to open it. The place is remembered
   (`%APPDATA%\dev.glancery.desktop\place.json`); the tray menu moves it back to the top.
-- Closed, it is a small pill with one logo each for Claude, Codex and Gemini, stacked on the left and right edges. Clicks go through it.
+- Closed, it is a small pill with one logo each for Claude, Codex, Antigravity and Grok, stacked on the left and right edges. Clicks go through it.
   - A light circles the logo while that agent works, with a number when several of its conversations do.
     Otherwise the logo is grey.
   - Small logos with a number next to an agent are the subagents it is running, by who does the work.
   - The ring is the weekly quota left, clockwise from the top. Green and orange mean the same as on the bars.
+    Grok's ring stays empty, as its quota cannot be read yet.
   - A dot shows that it waits for you (orange), or for ten minutes that it finished (green), that a
     [reported run](../README.md#report-your-own-runs) failed or was cut off (red), or that it stopped
-    without a complete reply (yellow, Antigravity only: cancelled or failed, for example).
+    without a complete reply (yellow, Antigravity and Grok only: failed, for example).
   - A reported run is shown next to the agent that started it. If that is unknown, it counts for the agent that its `by` names,
     such as `Review · GPT`; without one it appears only in the open panel.
 - It hides from full-screen windows and does not open while a mouse button is held.

@@ -61,7 +61,7 @@ def open_shared(path):
     return open(path, "rb", opener=_share_everything if sys.platform == "win32" else None)
 
 
-def read_json(path):
+def read_json(path, kind=dict):
     try:
         if path.suffix != ".json" or path.is_symlink() or not path.is_file():
             return None
@@ -69,7 +69,7 @@ def read_json(path):
             raw = stream.read(65537)
         if len(raw) <= 65536:
             value = json.loads(raw.decode("utf-8"), parse_constant=reject_constant)
-            if isinstance(value, dict):
+            if isinstance(value, kind):
                 return value
     except (OSError, ValueError, RecursionError):
         pass

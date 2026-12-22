@@ -1,6 +1,6 @@
 # Glancery
 
-See at a glance which coding agent is waiting for you, what is running, and whether your weekly quotas will last. It covers Claude Code, OpenAI Codex and Google Antigravity on one machine.
+See at a glance which coding agent is waiting for you, what is running, and whether your weekly quotas will last. It covers Claude Code, OpenAI Codex, Google Antigravity and Grok Build on one machine.
 
 It installs no hooks and changes no agent configuration. It has two parts:
 
@@ -46,6 +46,7 @@ A row with running subagents lists them as `subs`, each with a `source` and a `t
 - Claude Code: busy, waiting for you and idle, from `~/.claude/sessions/*.json`.
 - Codex: turn starts and ends and the weekly limit, from session files. They do not record approval prompts, so a waiting turn still shows as running.
 - Antigravity: last activity and whether something still runs, from its conversation index, and the status of the last steps, from the conversation's own database. A conversation that ended without a complete reply, for example because it was cancelled or failed, shows as stopped.
+- Grok: the open sessions, from `~/.grok/active_sessions.json`, and each turn, approval and question, from the session's `events.jsonl`. Runs with `-p` are left out.
 
 None of these formats is documented, so an update to a tool may break them. `unreadable` then names the tools whose `state` files have looked unfamiliar for a minute, or whose last `quota` answer could not be understood. A value that keeps its form but changes its meaning goes unnoticed. The `at` of a quota is when it was read.
 
@@ -62,7 +63,7 @@ A script that starts agents or other long jobs can show up too. It writes one sm
 
 ## Quotas
 
-Only weekly limits are shown. Antigravity has two pools: `antigravity` for Gemini models and `antigravity_claude` for the Claude and GPT models it offers.
+Only weekly limits are shown. Grok's is missing, because `grok usage --json` does not give it out yet. Antigravity has two pools: `antigravity` for Gemini models and `antigravity_claude` for the Claude and GPT models it offers.
 
 Codex is asked through `codex app-server`, Antigravity through `agy usage --json` and Claude through `claude -p "/usage"`, which calls no model. These tools handle their own sign-in and may contact their providers. Each is asked at most once every five minutes, failed attempts included. A failed attempt keeps the last value.
 
