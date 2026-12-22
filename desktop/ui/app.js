@@ -122,11 +122,11 @@ function weekLeft(pool) {
 
 // One agent in the pill, followed by the subagents it runs. A light circles the logo while it
 // works, with a number if several of its sessions do. The dot is its most urgent other state.
-// The ring is the quota left: white, then orange for what was used up faster than the week passes.
+// The ring is the quota left, in the colours of the bars in the panel.
 function badge(agent, rows, pool) {
   const on = rows.filter((r) => r.state === 'running').length, subs = chips(rows);
   const unit = el('div', subs.length ? 'unit busy' : 'unit'), box = el('div', on ? 'agent on' : 'agent');
-  const left = pool?.left ?? 0, ring = document.createElementNS(SVG, 'svg');
+  const left = pool?.left ?? 0, time = weekLeft(pool), ring = document.createElementNS(SVG, 'svg');
   ring.setAttribute('viewBox', '0 0 28 28');
   const arc = (cls, from, to) => {
     if (to - from < 0.5) return;
@@ -136,8 +136,9 @@ function badge(agent, rows, pool) {
     ring.append(c);
   };
   arc('track', 0, 100);
-  arc('fast', left, weekLeft(pool));
-  arc('left', 0, left);
+  arc('left', 0, Math.min(left, time));
+  arc('spare', time, left);
+  arc('fast', left, time);
   box.append(ring, logo(agent));
   if (on) {
     const spin = el('i', 'spin');

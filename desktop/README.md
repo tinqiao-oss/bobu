@@ -28,7 +28,7 @@ an agent's state or quota can no longer be read, usually because an update chang
   - A light circles the logo while that agent works, with a number when several of its conversations do.
     Otherwise the logo is grey.
   - Small logos with a number next to an agent are the subagents it is running, by who does the work.
-  - The ring is the weekly quota left. Orange on it means the same as on the bars; spare quota is not marked.
+  - The ring is the weekly quota left, clockwise from the top. Green and orange mean the same as on the bars.
   - A dot shows that it waits for you (orange), or for ten minutes that it finished (green), that a
     [reported run](../README.md#report-your-own-runs) failed or was cut off (red), or that it stopped
     without a complete reply (yellow, Antigravity only: cancelled or failed, for example).
