@@ -100,10 +100,10 @@ function weekLeft(pool) {
 }
 
 // One agent in the pill, followed by the subagents it runs. A light circles the logo while it
-// works, the dot is its most urgent other state.
+// works, with a number if several of its sessions do. The dot is its most urgent other state.
 // The ring is the quota left: white, then orange for what was used up faster than the week passes.
 function badge(agent, rows, pool) {
-  const on = rows.some((r) => r.state === 'running'), subs = chips(rows);
+  const on = rows.filter((r) => r.state === 'running').length, subs = chips(rows);
   const unit = el('div', subs.length ? 'unit busy' : 'unit'), box = el('div', on ? 'agent on' : 'agent');
   const left = pool?.left ?? 0, ring = document.createElementNS(SVG, 'svg');
   ring.setAttribute('viewBox', '0 0 28 28');
@@ -123,6 +123,7 @@ function badge(agent, rows, pool) {
     // Every update builds new elements; this keeps the light where it was.
     spin.style.animationDelay = `${-performance.now() % 1600}ms`;
     box.append(spin);
+    if (on > 1) box.append(el('b', 'count', `${on}`));
   }
   // Rows come sorted by urgency.
   const top = rows.find((r) => r.state !== 'running');
@@ -178,7 +179,8 @@ function render({ edge, data }) {
     : running.length ? `${running.length} 个任务正在运行` : '当前没有任务';
 
   const rest = rows.filter((r) => r !== top);
-  const fits = rest.length > 2 ? 1 : 2;
+  const fits = rest.length > 3 ? 2 : 3;
+  $('panel').classList.toggle('full', rest.length > 2);
   const items = rest.slice(0, fits).map(line);
   if (rest.length > fits) {
     const more = el('li');

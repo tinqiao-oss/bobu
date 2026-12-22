@@ -29,6 +29,8 @@ ul { list-style: none; }
 @keyframes spin { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 .agent .dot { position: absolute; right: -2px; bottom: -2px; width: 9px; height: 9px; box-shadow: 0 0 0 2px rgba(28, 34, 52, .9); }
+/* How many sessions of this agent are running. */
+.count { position: absolute; top: -3px; right: -3px; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px; background: #fff; color: #1c2234; font-size: 11px; line-height: 15px; font-weight: 700; text-align: center; box-shadow: 0 0 0 2px rgba(28, 34, 52, .9); }
 .dot.done { background: #6fd39b; }
 .dot.stopped { background: #e6c35c; }
 .dot.failed, .dot.lost { background: #ff6b6b; }
@@ -49,6 +51,9 @@ h1 { font-size: 27px; line-height: 36px; font-weight: 600; margin: 8px 0 28px; w
 #running .done { color: #a5e6c1; }
 #running .stopped { color: #f0d891; }
 #running .failed, #running .lost { color: #ffb0ab; }
+/* Three lines under the title need the space around it. */
+.full h1 { margin: 5px 0 13px; }
+.full #running { gap: 6px; }
 #running li span:last-child { flex: none; margin-left: auto; padding-left: 6px; }
 #running { display: grid; gap: 10px; }
 #running li { display: flex; align-items: center; gap: 10px; font-size: 15px; line-height: 21px; }

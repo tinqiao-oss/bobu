@@ -22,7 +22,8 @@ pace the quota runs out before it resets. The indented Claude row is Antigravity
   Let go in the open and it floats as a pill; rest the cursor on it to open it. The place is remembered
   (`%APPDATA%\dev.glancery.desktop\place.json`); the tray menu moves it back to the top.
 - Closed, it is a small pill with one logo each for Claude, Codex and Gemini, stacked on the left and right edges. Clicks go through it.
-  - A light circles the logo while that agent works. Otherwise the logo is grey.
+  - A light circles the logo while that agent works, with a number when several of its conversations do.
+    Otherwise the logo is grey.
   - Small logos with a number next to an agent are the subagents it is running, by who does the work.
   - The ring is the weekly quota left. Orange on it means the same as on the bars; spare quota is not marked.
   - A dot shows that it waits for you (orange), or for ten minutes that it finished (green), that a
