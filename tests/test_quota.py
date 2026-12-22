@@ -250,6 +250,17 @@ for method in ("initialize", "initialized", "account/rateLimits/read"):
                              {"antigravity": {"left": 88.59, "resets": 1_800_000_000},
                               "antigravity_claude": {"left": 50, "resets": 1_800_000_000}})
 
+    def test_grok_week(self):
+        data = {"status": "ok", "plan": "Premium", "period": "weekly", "usedPercent": 0.021668472372697724,
+                "resetsAt": "2027-01-15T08:00:00Z", "payAsYouGo": {"mode": "unlimited", "usedCents": 0}, "partialFailure": None}
+        with script(f"print({json.dumps(data)!r})"):
+            self.assertEqual(quota.request("grok"), {"grok": {"left": 99.98, "resets": 1_800_000_000}})
+        self.assertEqual(quota.parse_grok({**data, "usedPercent": 130})["grok"]["left"], 0)
+        store.atomic_json(quota.path("grok"), {"at": 1, "pools": {"grok": {"left": 5, "resets": None}}})
+        self.assertEqual(self.refreshed("grok", json.dumps({**data, "status": "unavailable"})), (False, False))
+        self.assertEqual(self.refreshed("grok", json.dumps({**data, "period": "monthly"})), (False, True))
+        self.assertEqual(self.refreshed("grok", json.dumps(data)), (True, False))
+
     def refreshed(self, provider, output):
         store.atomic_json(self.root / "quota/attempts.json", {})
         program = f"import sys; sys.stdin.readline(); print({output!r}, flush=True); sys.stdin.read()" if provider == "codex" else f"print({output!r})"

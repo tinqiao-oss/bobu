@@ -26,7 +26,7 @@ glancery status
 
 - `glancery status` 以 JSON 输出当前状态。
 - `glancery feed` 在状态有变化时输出一行 JSON，标准输入关闭时退出，桌面小窗用的就是它。向它的标准输入写入 `refresh`，会刷新超过十分钟的额度。
-- `glancery refresh-quota [claude|codex|antigravity]` 通过官方命令行工具查询当前额度。
+- `glancery refresh-quota [claude|codex|antigravity|grok]` 通过官方命令行工具查询当前额度。
 
 ```json
 {"agents": ["claude", "codex"],
@@ -63,9 +63,9 @@ glancery status
 
 ## 额度
 
-只显示每周额度。Grok 的暂时没有，因为 `grok usage --json` 还不提供。Antigravity 有两份：`antigravity` 是 Gemini 模型的，`antigravity_claude` 是其中 Claude 和 GPT 模型共用的。
+只显示每周额度。Grok 从 2.0 起才提供。Antigravity 有两份：`antigravity` 是 Gemini 模型的，`antigravity_claude` 是其中 Claude 和 GPT 模型共用的。
 
-Codex 通过 `codex app-server` 查询，Antigravity 用 `agy usage --json`，Claude 用 `claude -p "/usage"`，不调用模型。登录由这些工具自己处理，它们可能会连接各自的服务。每家最多五分钟查一次，失败也算一次。查询失败时保留上次的数值。
+Codex 通过 `codex app-server` 查询，Antigravity 用 `agy usage --json`，Grok 用 `grok usage --json`，Claude 用 `claude -p "/usage"`，不调用模型。登录由这些工具自己处理，它们可能会连接各自的服务。每家最多五分钟查一次，失败也算一次。查询失败时保留上次的数值。
 
 如需改用其他可执行文件或包装脚本，可在[隐私](#隐私)一节的目录里放一个可选的 `config.json`。`glancery feed` 和 `glancery refresh-quota` 也支持 `--config <路径>` 来强制要求指定的配置文件。
 

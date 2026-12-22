@@ -26,7 +26,7 @@ glancery status
 
 - `glancery status` prints the current state as JSON.
 - `glancery feed` prints one JSON line whenever something changes and ends when its standard input closes. The island runs this. Writing `refresh` to its standard input refreshes quotas older than ten minutes.
-- `glancery refresh-quota [claude|codex|antigravity]` asks the official command-line tools for current quotas.
+- `glancery refresh-quota [claude|codex|antigravity|grok]` asks the official command-line tools for current quotas.
 
 ```json
 {"agents": ["claude", "codex"],
@@ -63,9 +63,9 @@ A script that starts agents or other long jobs can show up too. It writes one sm
 
 ## Quotas
 
-Only weekly limits are shown. Grok's is missing, because `grok usage --json` does not give it out yet. Antigravity has two pools: `antigravity` for Gemini models and `antigravity_claude` for the Claude and GPT models it offers.
+Only weekly limits are shown. Grok gives it out since version 2. Antigravity has two pools: `antigravity` for Gemini models and `antigravity_claude` for the Claude and GPT models it offers.
 
-Codex is asked through `codex app-server`, Antigravity through `agy usage --json` and Claude through `claude -p "/usage"`, which calls no model. These tools handle their own sign-in and may contact their providers. Each is asked at most once every five minutes, failed attempts included. A failed attempt keeps the last value.
+Codex is asked through `codex app-server`, Antigravity through `agy usage --json`, Grok through `grok usage --json` and Claude through `claude -p "/usage"`, which calls no model. These tools handle their own sign-in and may contact their providers. Each is asked at most once every five minutes, failed attempts included. A failed attempt keeps the last value.
 
 To use a different binary or wrapper, put an optional `config.json` in the [state folder](#privacy). Both `glancery feed` and `glancery refresh-quota` accept `--config <path>` to require a specific file instead.
 

@@ -611,7 +611,7 @@ class Feed(Cases):
         with patch.object(feed, "refresh_quota") as call:
             feed.refresh({"claude": ({"claude": 1}, NOW - 10), "codex": ({"codex": 1}, NOW - 601), "antigravity": ({}, NOW)}, NOW)
             time.sleep(.1)
-        self.assertEqual({c.args[0] for c in call.call_args_list}, {"codex", "antigravity"})
+        self.assertEqual({c.args[0] for c in call.call_args_list}, {"codex", "antigravity", "grok"})
 
     def test_ends_with_its_parent(self):
         src = str(Path(feed.__file__).parents[1])

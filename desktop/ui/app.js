@@ -49,8 +49,7 @@ const AGENTS = {
   antigravity: ['Antigravity', 'antigravity', /gemini|antigravity/i],
   grok: ['Grok', 'grok', /grok/i],
 };
-// Grok does not tell its quota outside its own window.
-const POOLS = [['claude', 'claude'], ['codex', 'codex'], ['antigravity', 'antigravity'], ['antigravity_claude', 'claude']];
+const POOLS = [['claude', 'claude'], ['codex', 'codex'], ['antigravity', 'antigravity'], ['antigravity_claude', 'claude'], ['grok', 'grok']];
 const WEEK = 7 * 86400;
 // Quotas are refreshed every half hour, so by then something failed twice.
 const STALE = 3600;
@@ -230,8 +229,10 @@ function render({ edge, data, lang }) {
   }
   $('running').replaceChildren(...items, ...note);
 
-  const pools = POOLS.filter(([key]) => mine.includes(key.split('_')[0]));
+  // Grok 1 does not tell its quota.
+  const pools = POOLS.filter(([key]) => mine.includes(key.split('_')[0]) && (key !== 'grok' || data?.quota.grok));
   [$('left').textContent, $('resets').textContent] = pools.length ? [t.left, t.resets] : ['', ''];
+  $('quota').className = pools.length > 4 ? 'dense' : '';
   $('quota').replaceChildren(...pools.map(([key, agent]) => quotaRow(key, agent, data?.quota[key])));
 }
 

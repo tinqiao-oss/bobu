@@ -20,8 +20,8 @@ from . import __version__
 from .paths import state_dir
 from .store import atomic_json, read_json, reject_constant, seconds
 
-PROVIDERS = ("claude", "codex", "antigravity")
-_ARGS = {"codex": ["app-server"], "antigravity": ["usage", "--json"],
+PROVIDERS = ("claude", "codex", "antigravity", "grok")
+_ARGS = {"codex": ["app-server"], "antigravity": ["usage", "--json"], "grok": ["usage", "--json"],
          # A local command: it reports usage without calling a model.
          "claude": ["-p", "/usage", "--no-session-persistence", "--strict-mcp-config",
                     "--settings", '{"disableAllHooks": true}']}
@@ -81,6 +81,16 @@ def parse_antigravity(result):
     if not pools:
         raise ValueError("Missing weekly buckets")
     return pools
+
+
+def parse_grok(result):
+    if result.get("status") != "ok":
+        # It understood us, but could not find out. OSError keeps this apart from an unknown answer.
+        raise OSError("Grok could not read the quota")
+    if result["period"] != "weekly":
+        raise ValueError("Missing the weekly limit")
+    # Paid extra usage may go beyond the plan.
+    return {"grok": pool(100 - min(100, result["usedPercent"]), seconds(result.get("resetsAt")))}
 
 
 def claude_reset(text, now):
@@ -199,7 +209,7 @@ def _command(provider, cmd):
         exe = next((str(file) for file in candidates if file.is_file()), None)
     else:
         exe = shutil.which(name)
-    folder = {"agy": ".gemini/bin", "claude": ".local/bin"}.get(name)
+    folder = {"agy": ".gemini/bin", "claude": ".local/bin", "grok": ".grok/bin"}.get(name)
     if not exe and folder:
         exe = next((str(file) for file in (Path.home() / folder / (name + ".exe"), Path.home() / folder / name)
                     if file.is_file()), None)
@@ -279,7 +289,8 @@ def _run(provider, command):
                 raise ValueError("Usage command failed")
             if provider == "claude":
                 return understand(parse_claude, raw.decode("utf-8", "replace"))
-            return understand(lambda text: parse_antigravity(json.loads(text)), raw)
+            parse = parse_grok if provider == "grok" else parse_antigravity
+            return understand(lambda text: parse(json.loads(text)), raw)
 
         result = []
 
