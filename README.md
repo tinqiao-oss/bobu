@@ -23,7 +23,7 @@ glancery status
  "quota": {"claude": {"left": 87.5, "resets": 1800400000}}}
 ```
 
-A state is `running`, `waiting`, `done` (for ten minutes) or `stopped`.
+A state is `running`, `waiting`, `done` or `stopped`, or for [reported runs](#report-your-own-runs) `running`, `failed` or `lost`. Finished and failed ones are listed for ten minutes.
 
 ## Where the state comes from
 
@@ -32,6 +32,17 @@ A state is `running`, `waiting`, `done` (for ten minutes) or `stopped`.
 - Antigravity: last activity, from its conversation index. After a quiet minute a conversation shows as stopped, which can mean finished or waiting for you.
 
 None of these formats is documented, so an update to a tool may break them.
+
+## Report your own runs
+
+A script that starts agents or other long jobs can show up too. It writes one small file per run, `runs/<id>.json`, in the folder named under [Privacy](#privacy), and rewrites it when the run is over:
+
+```json
+{"title": "Review the inbox change", "by": "Review · GPT", "pid": 4711, "started": 1800000000,
+ "session": "01a29c48-…", "ended": 1800000300, "ok": false}
+```
+
+`title`, `pid` and `started` (Unix time) are enough to begin with. `ended` and `ok` close the run. A failed one shows as `failed`, a successful one disappears. If the process is gone and there is no `ended`, the run shows as `lost`. `session` names the Codex or Antigravity session that does the work, so that it is not listed a second time. The script removes its old files itself.
 
 ## Quotas
 
@@ -43,7 +54,7 @@ Codex is asked through `codex app-server`, Antigravity through `agy usage --json
 
 Glancery never reads credentials and sends nothing anywhere itself. Of the conversations it uses only the title, the times and whether a turn was interrupted. A title can reveal what a task is about.
 
-It stores only the last quotas, in `%LOCALAPPDATA%\glancery` on Windows, `~/Library/Application Support/glancery` on macOS and `~/.local/state/glancery` on Linux. Set `GLANCERY_HOME` to move this.
+Its folder holds only the last quotas and the run files that other programs put there. It is `%LOCALAPPDATA%\glancery` on Windows, `~/Library/Application Support/glancery` on macOS and `~/.local/state/glancery` on Linux. Set `GLANCERY_HOME` to move this.
 
 ## Development
 

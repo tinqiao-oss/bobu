@@ -23,7 +23,7 @@ glancery status
  "quota": {"claude": {"left": 87.5, "resets": 1800400000}}}
 ```
 
-`state` 有四种：`running` 在跑，`waiting` 在等你，`done` 刚做完（保留十分钟），`stopped` 停下了。
+`state` 有四种：`running` 在跑，`waiting` 在等你，`done` 刚做完（保留十分钟），`stopped` 停下了。[自己上报的任务](#上报自己的任务)另有 `failed` 失败和 `lost` 中途断了，同样保留十分钟。
 
 ## 状态从哪来
 
@@ -32,6 +32,17 @@ glancery status
 - Antigravity：从会话索引读取最后活动时间。一分钟没有动静就显示为停下，可能是做完了，也可能在等你确认。
 
 这些记录的格式都没有官方文档，工具升级后可能失效。
+
+## 上报自己的任务
+
+会启动智能体或其他长任务的脚本也可以显示进来。在[隐私](#隐私)一节列出的目录里，每次运行写一个小文件 `runs/<编号>.json`，结束时改写它：
+
+```json
+{"title": "检查收件箱改动", "by": "审计 · GPT", "pid": 4711, "started": 1800000000,
+ "session": "01a29c48-…", "ended": 1800000300, "ok": false}
+```
+
+开始时写 `title`、`pid` 和 `started`（Unix 时间）就够，结束时补上 `ended` 和 `ok`。失败的显示为 `failed`，成功的直接消失。进程没了却没有 `ended`，显示为 `lost`。`session` 填实际干活的 Codex 或 Antigravity 会话编号，避免同一件事列两次。旧文件由脚本自己清理。
 
 ## 额度
 
@@ -43,7 +54,7 @@ Codex 通过 `codex app-server` 查询，Antigravity 用 `agy usage --json`，Cl
 
 Glancery 不读取任何凭据，自己也不向外发送数据。对话内容只用到标题、时间和是否被打断。标题可能透露任务主题。
 
-本地只保存最近一次的额度，位置是 Windows 的 `%LOCALAPPDATA%\glancery`、macOS 的 `~/Library/Application Support/glancery` 和 Linux 的 `~/.local/state/glancery`，可用 `GLANCERY_HOME` 更改。
+本地目录里只有最近一次的额度，以及其他程序放进来的任务文件。位置是 Windows 的 `%LOCALAPPDATA%\glancery`、macOS 的 `~/Library/Application Support/glancery` 和 Linux 的 `~/.local/state/glancery`，可用 `GLANCERY_HOME` 更改。
 
 ## 开发与许可
 

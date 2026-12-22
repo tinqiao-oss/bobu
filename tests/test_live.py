@@ -180,6 +180,48 @@ class AntigravitySessions(Cases):
         self.assertEqual(rows, {"run": ("Title", "running", 80), "quiet": ("Gemini · site", "stopped", 90)})
 
 
+class ReportedRuns(Cases):
+    def run_file(self, name, **data):
+        store.atomic_json(self.root / f"runs/{name}.json", {"title": name, "by": "Review", "pid": os.getpid(), **data})
+
+    def rows(self, reader, now):
+        return {r["id"][4:]: (r["state"], now - r["since"]) for r in reader.rows(now)}
+
+    def test_states(self):
+        now, gone = int(time.time()) + 5, 2**31 - 5
+        self.run_file("run", started=now - 1)
+        self.run_file("ok", started=now - 90, ended=now - 5, ok=True)
+        self.run_file("bad", started=now - 90, ended=now - 5, ok=False)
+        self.run_file("old", started=now - 900, ended=now - 700, ok=False)
+        self.run_file("cut", started=now - 60, pid=gone)
+        self.run_file("long ago", started=now - 9000, pid=gone)
+        self.run_file("reused", started=now - 86400 * 30)
+        self.run_file("broken", started="x")
+        reader = live.Runs()
+        self.assertEqual(self.rows(reader, now), {"run": ("running", 1), "bad": ("failed", 5), "cut": ("lost", 60)})
+        row = next(r for r in reader.rows(now) if r["state"] == "running")
+        self.assertEqual((row["source"], row["title"], row["by"]), ("run", "run", "Review"))
+
+    def test_a_long_run_that_is_cut_off_counts_from_then(self):
+        now, reader = int(time.time()) + 5, live.Runs()
+        self.run_file("a", started=now)
+        self.rows(reader, now)
+        with patch.object(proc, "process_started_at", return_value=None):
+            self.assertEqual(self.rows(reader, now + 5000), {"a": ("lost", 0)})
+        self.assertEqual(self.rows(reader, now + 5100), {"a": ("lost", 100)})
+        self.assertEqual(self.rows(reader, now + 5700), {})
+
+    def test_its_session_is_not_listed_twice(self):
+        now = int(time.time()) + 5
+        self.run_file("a", started=now, session="s1")
+        self.run_file("long over", started=now - 9000, ended=now - 8000, ok=True, session="s2")
+        store.atomic_json(self.root / "runs/broken.json", {"session": "s2"})
+        reader = live.Live()
+        reader.sources[1:] = [type("Other", (), {"rows": lambda self, now: [
+            live.row("codex", "s1", "", "running", NOW), live.row("codex", "s2", "", "running", NOW)]})()]
+        self.assertEqual({r["id"] for r in reader.rows()}, {"run:a", "codex:s2"})
+
+
 class Feed(Cases):
     def test_one_broken_source_keeps_the_others(self):
         self.assertEqual(live.Live().rows(NOW), [])

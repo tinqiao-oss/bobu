@@ -45,7 +45,7 @@ const NAMES = { claude: 'Claude', codex: 'Codex', antigravity: 'Gemini' };
 const POOLS = [['claude', 'Claude'], ['codex', 'Codex'], ['antigravity', 'Gemini'], ['antigravity_claude', 'Claude']];
 const WEEK = 7 * 86400;
 // What each state is called in the panel heading, before the time.
-const STATE = { waiting: '在等你', done: '做完了', stopped: '停下了' };
+const STATE = { waiting: '在等你', failed: '失败了', lost: '断了', done: '做完了', stopped: '停下了' };
 
 function ago(since) {
   const minutes = Math.floor(Math.max(0, Date.now() / 1000 - since) / 60);
@@ -105,12 +105,12 @@ function render({ edge, data }) {
   const label = $('label');
   label.className = state;
   label.replaceChildren(...(top ? [el('i', 'dot')] : []), !data ? '没有数据'
-    : top ? `${NAMES[top.source]} ${STATE[state]} · ${ago(top.since)}` : running.length ? count : '没有任务在跑');
+    : top ? `${top.by || NAMES[top.source] || '任务'} ${STATE[state]} · ${ago(top.since)}` : running.length ? count : '没有任务在跑');
   $('title').textContent = !data ? '没连上 glancery' : top ? top.title : '现在没人等你';
 
   const rest = rows.filter((r) => r !== top);
   const fits = rest.length > 2 ? 1 : 2;
-  const items = rest.slice(0, fits).map((r) => line(r.title, r.state === 'running' ? ago(r.since) : STATE[r.state], r.state));
+  const items = rest.slice(0, fits).map((r) => line([r.by, r.title].filter(Boolean).join(' · '), r.state === 'running' ? ago(r.since) : STATE[r.state], r.state));
   if (rest.length > fits) {
     const more = el('li');
     more.append(el('span', 'more', `还有 ${rest.length - fits} 个`));

@@ -21,7 +21,8 @@ pace the quota runs out before it resets. The indented Claude row is Antigravity
 - Drag the open panel anywhere. Let go near an edge and it attaches there, and opens from that edge from then on.
   Let go in the open and it floats as a pill; rest the cursor on it to open it. The place is remembered
   (`%APPDATA%\dev.glancery.desktop\place.json`); the tray menu moves it back to the top.
-- A small pill stays visible while an agent waits for you (orange), has finished in the last ten minutes (green), or went
+- A small pill stays visible while an agent waits for you (orange), or in the ten minutes after one finished (green) or a
+  [reported run](../README.md#report-your-own-runs) failed or was cut off (red), or one went
   quiet (yellow, Antigravity only: it may be done or may need you). Clicks go through it. Otherwise the island is hidden.
 - It stays out of the way of full-screen windows and while a mouse button is held.
 - Quit from the tray icon.

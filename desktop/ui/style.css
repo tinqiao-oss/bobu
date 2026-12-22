@@ -11,6 +11,7 @@ ul { list-style: none; }
 .calm .dot { background: #9fb4d8; }
 .done .dot { background: #6fd39b; }
 .stopped .dot { background: #e6c35c; }
+.failed .dot, .lost .dot { background: #ff6b6b; }
 #pill-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #pill-time { font-weight: 400; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: #ff8a3d; flex: none; }
@@ -22,11 +23,13 @@ ul { list-style: none; }
 #label.calm { color: #ccd1df; }
 #label.done { color: #a5e6c1; }
 #label.stopped { color: #f0d891; }
+#label.failed, #label.lost { color: #ffb0ab; }
 h1 { font-size: 27px; line-height: 36px; font-weight: 600; margin: 8px 0 28px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #running .more { color: #ccd1df; font-weight: 400; }
 #running .waiting { color: #ffb98a; }
 #running .done { color: #a5e6c1; }
 #running .stopped { color: #f0d891; }
+#running .failed, #running .lost { color: #ffb0ab; }
 #running li span:last-child { flex: none; }
 #running { display: grid; gap: 10px; }
 #running li { display: flex; justify-content: space-between; gap: 16px; font-size: 15px; line-height: 21px; }

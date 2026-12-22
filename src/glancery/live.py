@@ -4,8 +4,9 @@
 - Codex writes turn starts, turn ends and its weekly limit to each session file.
 - Antigravity indexes conversations in SQLite. Only their last activity is live, so a
   conversation that went quiet may be finished or may be waiting for an answer.
+- Any other program can report its own runs with one small file each, see Runs.
 
-None of these formats is documented. Anything unexpected drops that one session.
+The formats of the first three are not documented. Anything unexpected drops that one session.
 Only titles, states and times leave this module.
 """
 
@@ -18,7 +19,7 @@ from pathlib import Path
 
 from . import proc, transcript
 from .paths import state_dir
-from .quota import codex_week
+from .quota import codex_week, number
 from .store import clean, open_shared, read_json, seconds
 
 DONE_FOR = 600
@@ -36,25 +37,15 @@ def untitled(name, cwd):
     return f"{name} · {folder}" if folder else name
 
 
-class Claude:
-    def __init__(self):
-        self.root = Path(os.getenv("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-        self.busy = set()
-        self.files = {}
-        self.paths = {}
+class Folder:
+    """JSON files that their owners rewrite in place. A half-written one keeps its last content."""
 
-    def transcript(self, session):
-        if session not in self.paths:
-            found = next(self.root.glob(f"projects/*/{session}.jsonl"), None)
-            if not found:
-                return {}
-            self.paths[session] = str(found)
-        return transcript.claude(self.paths[session])
+    def __init__(self, root, pattern):
+        self.root, self.pattern, self.files = root, pattern, {}
 
-    def sessions(self):
-        """Read files that changed. Claude rewrites them in place, so a half-written one keeps its last content."""
+    def read(self):
         files = {}
-        for path in self.root.glob("sessions/*.json"):
+        for path in self.root.glob(self.pattern):
             try:
                 info = path.stat()
             except OSError:
@@ -66,11 +57,27 @@ class Claude:
                 old = (stamp, data) if data else (None, old[1])
             files[path] = old
         self.files = files
-        return [data for _, data in files.values()]
+        return {path.stem: data for path, (_, data) in files.items()}
+
+
+class Claude:
+    def __init__(self):
+        self.root = Path(os.getenv("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+        self.busy = set()
+        self.sessions = Folder(self.root, "sessions/*.json")
+        self.paths = {}
+
+    def transcript(self, session):
+        if session not in self.paths:
+            found = next(self.root.glob(f"projects/*/{session}.jsonl"), None)
+            if not found:
+                return {}
+            self.paths[session] = str(found)
+        return transcript.claude(self.paths[session])
 
     def rows(self, now):
         own = os.path.normcase(state_dir())
-        for data in self.sessions():
+        for data in self.sessions.read().values():
             session, status = clean(data.get("sessionId")), data.get("status")
             pid, changed = data.get("pid"), data.get("statusUpdatedAt")
             if (not session or not session.replace("-", "").isalnum() or type(changed) not in (int, float)
@@ -254,10 +261,59 @@ class Antigravity:
             yield row("antigravity", session, title, "stopped" if quiet else "running", since)
 
 
+class Runs:
+    """Runs that other programs report as runs/<id>.json in the state folder.
+
+    The program writes title, by, pid and started (Unix time) when a run begins, adds ended and
+    ok when it is over, and may name the agent session that does the work, so that one is not
+    listed twice. A run whose process is gone without an ending was cut off.
+    """
+
+    def __init__(self):
+        self.files = Folder(state_dir(), "runs/*.json")
+        self.sessions = set()
+        self.alive = set()
+        self.lost = {}
+
+    def rows(self, now):
+        runs = self.files.read()
+        self.sessions = set()
+        for name, data in runs.items():
+            started, ended = data.get("started"), data.get("ended")
+            if not number(started):
+                continue
+            if number(ended):
+                self.hide(data, now - ended < DONE_FOR)
+                if data.get("ok") is not False:
+                    continue
+                state, since = "failed", ended
+            elif name not in self.lost and self.running(data.get("pid"), started):
+                self.alive.add(name)
+                state, since = "running", started
+            else:
+                # When it was cut off is only known if we saw it alive before.
+                state, since = "lost", self.lost.setdefault(name, now if name in self.alive else started)
+            if state != "failed":
+                self.hide(data, state == "running" or now - since < CODEX_SILENT)
+            if state == "running" or now - since < DONE_FOR:
+                yield {**row("run", name, clean(data.get("title")) or "", state, since), "by": clean(data.get("by")) or ""}
+
+    def hide(self, data, wanted):
+        # Later on, somebody may have resumed that session by hand.
+        if wanted and isinstance(data.get("session"), str):
+            self.sessions.add(data["session"])
+
+    @staticmethod
+    def running(pid, started):
+        # A process that began after the run reuses its number.
+        created = proc.process_started_at(pid)
+        return created is not None and created <= started + 2
+
+
 class Live:
     def __init__(self):
-        self.codex = Codex()
-        self.sources = [Claude(), self.codex, Antigravity()]
+        self.codex, self.runs = Codex(), Runs()
+        self.sources = [self.runs, Claude(), self.codex, Antigravity()]
 
     def rows(self, now=None):
         now = time.time() if now is None else now
@@ -267,5 +323,6 @@ class Live:
                 rows.extend(source.rows(now))
             except (OSError, ValueError, TypeError, AttributeError, KeyError, OverflowError, sqlite3.Error):
                 continue
-        order = ("waiting", "done", "stopped", "running")
+        rows = [r for r in rows if r["id"].partition(":")[2] not in self.runs.sessions]
+        order = ("waiting", "failed", "lost", "done", "stopped", "running")
         return sorted(rows, key=lambda r: (order.index(r["state"]), -r["since"], r["id"]))
