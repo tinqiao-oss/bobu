@@ -1,31 +1,21 @@
-"""Immutable event files and replaceable snapshots. All dates are UTC."""
+"""Small helpers for reading other programs' files and writing our own. All dates are UTC."""
 
 import json
 import os
 import re
 import sys
 import tempfile
-import time
-import uuid
-from datetime import date, datetime, timedelta, timezone
-
-from .paths import state_dir
+from datetime import datetime, timezone
 
 _EMAIL = re.compile(r"[^\s/\\]+@[^\s/\\]+\.[A-Za-z]{2,}")
 
 
-def iso(value):
+def seconds(value):
+    """Unix time of an ISO date, or None."""
     try:
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            stamp = datetime.fromtimestamp(value, timezone.utc)
-        elif isinstance(value, str):
-            stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        else:
-            return None
-        if stamp.tzinfo is None:
-            stamp = stamp.replace(tzinfo=timezone.utc)
-        return stamp.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
-    except (ValueError, OverflowError, OSError):
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return (stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)).timestamp()
+    except (ValueError, TypeError, AttributeError, OverflowError, OSError):
         return None
 
 
@@ -48,14 +38,6 @@ def atomic_json(path, data):
             os.unlink(tmp)
         except FileNotFoundError:
             pass
-
-
-def write_event(event):
-    ns = time.time_ns()
-    event = dict(event, ts=iso(ns / 1e9), event_id=uuid.uuid4().hex)
-    path = state_dir() / "events" / event["ts"][:10] / f"{ns}_{event['event_id'][:8]}.json"
-    atomic_json(path, event)
-    return event
 
 
 def _share_everything(path, flags):
@@ -96,33 +78,3 @@ def read_json(path):
 
 def reject_constant(value):
     raise ValueError("Invalid numeric constant")
-
-
-def records(directory):
-    try:
-        for path in directory.glob("*.json"):
-            if data := read_json(path):
-                yield data
-    except OSError:
-        return
-
-
-def read_events(days=2):
-    today = datetime.now(timezone.utc).date()
-    for offset in range(days):
-        day = today - timedelta(days=offset)
-        yield from records(state_dir() / "events" / day.isoformat())
-
-
-def prune(retention_days=7):
-    cutoff = datetime.now(timezone.utc).date() - timedelta(days=retention_days)
-    for path in (state_dir() / "events").glob("????-??-??"):
-        try:
-            day = date.fromisoformat(path.name)
-            if path.is_symlink() or not path.is_dir() or day >= cutoff:
-                continue
-            for event in path.glob("*.json"):
-                event.unlink(missing_ok=True)
-            path.rmdir()
-        except (ValueError, OSError):
-            continue

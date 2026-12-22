@@ -11,38 +11,30 @@ import threading
 import time
 
 from .live import Live
-from .quota import read_quotas, refresh_quota
-from .transcript import seconds
+from .quota import PROVIDERS, read_quotas, refresh_quota
 
 FRESH = 600
 
 
-def expired(window, now):
-    return bool(window.get("resets_at")) and seconds(window["resets_at"]) <= now
+def merge(saved, codex, now):
+    """Drop pools whose week is over, and prefer what a Codex session saw more recently."""
+    if codex and ("codex" not in saved or codex[1] > saved["codex"][1]):
+        saved = {**saved, "codex": ({"codex": codex[0]}, codex[1])}
+    return {name: ({key: item for key, item in pools.items() if not item["resets"] or item["resets"] > now}, at)
+            for name, (pools, at) in saved.items()}
 
 
-def weekly(quotas, codex, now):
-    """Lowest-noise view: {provider: (remaining percent of the week, seen at)}."""
-    found = {}
-    claude = quotas["claude"]["seven_day"]
-    if claude and not expired(claude, now):
-        found["claude"] = claude["remaining_percent"], seconds(claude["captured_at"])
-    for provider in ("codex", "antigravity"):
-        data = quotas[provider] or {"windows": []}
-        for item in data["windows"]:
-            # Antigravity also sells other makers' models; its own come first.
-            if item["window"] in ("7d", "weekly") and not expired(item, now):
-                found[provider] = item["remaining_percent"], seconds(data["captured_at"])
-                break
-    if codex and ("codex" not in found or codex[1] > found["codex"][1]):
-        found["codex"] = codex
-    return found
-
-
-def refresh(found, now):
-    for provider in ("claude", "codex", "antigravity"):
-        if provider not in found or now - found[provider][1] > FRESH:
+def refresh(quotas, now):
+    for provider in PROVIDERS:
+        pools, at = quotas.get(provider, ({}, 0))
+        if not pools or now - at > FRESH:
             threading.Thread(target=refresh_quota, args=(provider,), daemon=True).start()
+
+
+def snapshot(live, now):
+    rows = live.rows(now)
+    quotas = merge(read_quotas(), live.codex.week, now)
+    return {"rows": rows, "quota": {k: v for pools, _ in quotas.values() for k, v in pools.items()}}, quotas
 
 
 def feed(interval=1.0):
@@ -58,12 +50,10 @@ def feed(interval=1.0):
     live, last = Live(), None
     while True:
         now = time.time()
-        rows = live.rows(now)
-        found = weekly(read_quotas(), live.codex.weekly(now), now)
+        state, quotas = snapshot(live, now)
         if asked.is_set():
             asked.clear()
-            refresh(found, now)
-        state = {"rows": rows, "quota": {name: round(value[0]) for name, value in found.items()}}
+            refresh(quotas, now)
         if state != last:
             last = state
             print(json.dumps(state), flush=True)

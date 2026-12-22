@@ -14,7 +14,7 @@ ul { list-style: none; }
 #pill-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #pill-time { font-weight: 400; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: #ff8a3d; flex: none; }
-#panel { position: absolute; top: 0; left: 50%; width: 580px; height: 196px; margin-left: -290px; padding: 26px 32px 26px; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 0 40px; }
+#panel { position: absolute; top: 0; left: 50%; width: 680px; height: 196px; margin-left: -340px; padding: 26px 32px 26px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 40px; }
 #panel section { display: flex; flex-direction: column; justify-content: space-between; }
 #panel section:first-child { justify-content: flex-start; }
 #panel p { font-size: 14px; line-height: 20px; }
@@ -31,9 +31,15 @@ h1 { font-size: 27px; line-height: 36px; font-weight: 600; margin: 8px 0 28px; w
 #running { display: grid; gap: 10px; }
 #running li { display: flex; justify-content: space-between; gap: 16px; font-size: 15px; line-height: 21px; }
 #running span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
-#quota { display: grid; gap: 19px; padding-bottom: 1px; }
-#quota li { display: grid; grid-template-columns: 50px 1fr 36px; align-items: center; gap: 10px; font-size: 14px; line-height: 20px; }
-#quota span:last-child { text-align: right; font-weight: 600; }
-.bar { height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .2); overflow: hidden; }
+.heads { display: flex; justify-content: space-between; }
+#quota { display: grid; gap: 11px; }
+#quota li { display: grid; grid-template-columns: 60px 1fr 36px 38px; align-items: center; gap: 10px; font-size: 14px; line-height: 20px; }
+#quota .left { text-align: right; font-weight: 600; }
+#quota .time { text-align: right; white-space: nowrap; }
+/* A pool that belongs to the row above. */
+#quota .sub span:first-child::before { content: ""; display: inline-block; width: 6px; height: 7px; margin: 0 5px 4px 1px; border: solid rgba(255, 255, 255, .5); border-width: 0 0 1px 1px; }
+.bar { position: relative; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .2); }
 .bar i { display: block; height: 100%; border-radius: 2px; background: #fff; }
-.bar.low i { background: #ff9a4d; }
+.bar.fast i { background: #ff9a4d; }
+/* How much of the week is left. */
+.bar b { position: absolute; top: -4px; width: 2px; height: 12px; margin-left: -1px; border-radius: 1px; background: #fff; box-shadow: 0 0 0 1.5px rgba(28, 34, 52, .75); }

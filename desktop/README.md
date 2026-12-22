@@ -3,7 +3,7 @@
 A small liquid-glass island on the desktop. It shows which agent waits for you, what just
 finished, what is running and how much of each weekly quota is left. Windows only for now.
 
-It runs `glancery feed`, which needs no hooks and changes no agent configuration. If `glancery`
+It runs `glancery feed`, which changes no agent configuration. If `glancery`
 is not on `PATH`, name the command in `%APPDATA%\dev.glancery.desktop\config.json`:
 
 ```json
@@ -12,6 +12,10 @@ is not on `PATH`, name the command in `%APPDATA%\dev.glancery.desktop\config.jso
 
 Quotas are refreshed through the official command-line tools when the island starts or opens,
 and only if they are more than ten minutes old.
+
+Each quota bar shows what is left of the week's allowance, and the tick on it shows how much of the week
+is left. If the bar ends well short of the tick it turns orange: at this pace the quota runs out before it
+resets. The indented Claude row is Antigravity's separate pool for Claude and GPT models.
 
 - Push the cursor against the top centre of any screen, or press `Ctrl+Alt+G`, to open it. Move away to close it.
 - Drag the open panel anywhere. Let go near an edge and it attaches there, and opens from that edge from then on.

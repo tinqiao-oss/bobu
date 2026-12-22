@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 /// Logical size of the open panel; the window adds `MARGIN` on every side for the shadow.
-pub const PANEL: (f64, f64) = (580.0, 196.0);
+pub const PANEL: (f64, f64) = (680.0, 196.0);
 pub const MARGIN: f64 = 70.0;
 /// Distance between the glass and the screen edge it is attached to.
 const GAP: f64 = 14.0;
@@ -470,8 +470,8 @@ mod tests {
     fn dropped_near_each_edge_it_attaches_and_opens_from_there() {
         // Drop point, edge, resting centre, then where to push.
         for (x, y, edge, center, push) in [
-            (330.0, 700.0, Edge::Left, (304.0, 700.0), (0.0, 720.0)),
-            (4800.0, 700.0, Edge::Right, (4816.0, 700.0), (5115.0, 720.0)),
+            (330.0, 700.0, Edge::Left, (354.0, 700.0), (0.0, 720.0)),
+            (4800.0, 700.0, Edge::Right, (4766.0, 700.0), (5115.0, 720.0)),
             (1500.0, 1250.0, Edge::Bottom, (1500.0, 1280.0), (1500.0, 1439.0)),
             (1500.0, 130.0, Edge::Top, (1500.0, 112.0), (1500.0, 0.0)),
         ] {
@@ -500,7 +500,7 @@ mod tests {
         d.drag(7200.0, 700.0);
         assert_eq!(d.isl.place.edge, Edge::Right);
         assert_eq!(d.isl.screen, d.screens[1]);
-        assert_eq!(d.isl.center.0, 7680.0 - (290.0 + 14.0) * 1.5);
+        assert_eq!(d.isl.center.0, 7680.0 - (340.0 + 14.0) * 1.5);
         assert_eq!(d.at(900.0, 700.0, 600), View::Pill);
     }
 

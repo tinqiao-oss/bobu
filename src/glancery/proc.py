@@ -54,13 +54,3 @@ def process_started_at(pid):
     except (OSError, ValueError, IndexError, OverflowError, TimeoutError):
         pass
     return None
-
-
-def is_process_alive(pid, started_at=None):
-    current = process_started_at(pid)
-    if current is None:
-        return False
-    if started_at is None:
-        return True
-    tolerance = 0.05 if sys.platform == "win32" else 1.0
-    return abs(current - started_at) <= tolerance

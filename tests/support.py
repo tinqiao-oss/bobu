@@ -14,7 +14,7 @@ class LocalCase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.home)
         self.root = self.home / "state"
         for key, value in {"GLANCERY_HOME": str(self.root), "HOME": str(self.home),
-                           "USERPROFILE": str(self.home), "GLANCERY_WRAPPED_RUN_ID": ""}.items():
+                           "USERPROFILE": str(self.home)}.items():
             if key in os.environ:
                 self.addCleanup(os.environ.__setitem__, key, os.environ[key])
             else:

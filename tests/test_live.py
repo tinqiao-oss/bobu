@@ -7,10 +7,14 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 
-from glancery import feed, live, proc, store
+from glancery import feed, live, proc, quota, store
 from support import LocalCase
 
 NOW = 1_800_000_000
+
+
+def iso(stamp):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(stamp))
 
 
 class Cases(LocalCase):
@@ -102,7 +106,7 @@ class CodexSessions(Cases):
         with open(self.path(sid), "a", encoding="utf-8") as stream:
             for age, kind, *extra in events:
                 payload = {"type": kind, **(extra[0] if extra else {})}
-                stream.write(json.dumps({"timestamp": store.iso(NOW - age), "type": "event_msg", "payload": payload}) + "\n")
+                stream.write(json.dumps({"timestamp": iso(NOW - age), "type": "event_msg", "payload": payload}) + "\n")
 
     def rows(self, reader=None):
         return {r["id"][6:]: (r["state"], NOW - r["since"]) for r in (reader or live.Codex()).rows(NOW)}
@@ -151,8 +155,7 @@ class CodexSessions(Cases):
         self.write("new", (50, "token_count", limits(25, NOW + 99)))
         reader = live.Codex()
         self.rows(reader)
-        self.assertEqual(reader.weekly(NOW), (75, NOW - 50))
-        self.assertIsNone(reader.weekly(NOW + 100))
+        self.assertEqual(reader.week, ({"left": 75, "resets": NOW + 99}, NOW - 50))
 
 
 class AntigravitySessions(Cases):
@@ -187,17 +190,28 @@ class Feed(Cases):
         reader.sources = [broken, fine]
         self.assertEqual(reader.rows(NOW), [good])
 
-    def test_weekly_picks_the_newest_and_drops_expired(self):
-        window = lambda left, resets, group=None: {"window": "7d", "remaining_percent": left, "resets_at": resets, "group": group}
-        quotas = {"claude": {"seven_day": {**window(40, store.iso(NOW - 1)), "captured_at": store.iso(NOW - 9)}},
-                  "codex": {"windows": [window(60, None)], "captured_at": store.iso(NOW - 100)},
-                  "antigravity": {"windows": [window(80, None), window(10, None)], "captured_at": store.iso(NOW)}}
-        self.assertEqual(feed.weekly(quotas, (75, NOW - 5), NOW), {"codex": (75, NOW - 5), "antigravity": (80, NOW)})
-        self.assertEqual(feed.weekly(quotas, (75, NOW - 500), NOW)["codex"], (60, NOW - 100))
+    def test_quotas_take_the_newest_and_drop_finished_weeks(self):
+        pool = lambda left, resets=None: {"left": left, "resets": resets}
+        saved = {"claude": ({"claude": pool(40, NOW - 1)}, NOW - 9), "codex": ({"codex": pool(60)}, NOW - 100),
+                 "antigravity": ({"antigravity": pool(80, NOW + 9), "antigravity_claude": pool(10, NOW - 9)}, NOW)}
+        merged = feed.merge(saved, (pool(75), NOW - 5), NOW)
+        self.assertEqual(merged, {"claude": ({}, NOW - 9), "codex": ({"codex": pool(75)}, NOW - 5),
+                                  "antigravity": ({"antigravity": pool(80, NOW + 9)}, NOW)})
+        self.assertEqual(feed.merge(saved, (pool(75), NOW - 500), NOW)["codex"], saved["codex"])
+
+    def test_status_lists_every_pool(self):
+        for provider, pools in {"codex": {"codex": {"left": 5, "resets": None}},
+                                "antigravity": {"antigravity": {"left": 1, "resets": NOW + 5},
+                                                "antigravity_claude": {"left": 2, "resets": NOW + 5}}}.items():
+            store.atomic_json(quota.path(provider), {"at": NOW, "pools": pools})
+        store.atomic_json(quota.path("claude"), {"at": NOW, "pools": {"claude": {"left": 500}}})
+        state, _ = feed.snapshot(live.Live(), NOW)
+        self.assertEqual({k: v["left"] for k, v in state["quota"].items()},
+                         {"codex": 5, "antigravity": 1, "antigravity_claude": 2})
 
     def test_refresh_only_when_old(self):
         with patch.object(feed, "refresh_quota") as call:
-            feed.refresh({"claude": (1, NOW - 10), "codex": (1, NOW - 601)}, NOW)
+            feed.refresh({"claude": ({"claude": 1}, NOW - 10), "codex": ({"codex": 1}, NOW - 601), "antigravity": ({}, NOW)}, NOW)
             time.sleep(.1)
         self.assertEqual({c.args[0] for c in call.call_args_list}, {"codex", "antigravity"})
 

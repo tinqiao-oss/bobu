@@ -12,7 +12,7 @@ const el = (tag, cls, text) => {
 
 // The open panel is always in the middle of the window; the pill sits on the side of the
 // attached edge and slides out over it to hide.
-const PANEL = { w: 580, h: 196 };
+const PANEL = { w: 680, h: 196 };
 const GAP = 14;
 const SIDE = { top: [0, -1], bottom: [0, 1], left: [-1, 0], right: [1, 0], free: [0, 0] };
 const KEYS = ['w', 'h', 'x', 'y', 'r', 'panel', 'seen'];
@@ -42,6 +42,8 @@ let ticking = false;
 let shown = null;
 
 const NAMES = { claude: 'Claude', codex: 'Codex', antigravity: 'Gemini' };
+const POOLS = [['claude', 'Claude'], ['codex', 'Codex'], ['antigravity', 'Gemini'], ['antigravity_claude', 'Claude']];
+const WEEK = 7 * 86400;
 // What each state is called in the panel heading, before the time.
 const STATE = { waiting: '在等你', done: '做完了', stopped: '停下了' };
 
@@ -54,6 +56,31 @@ function ago(since) {
 function line(title, note, state) {
   const li = el('li');
   li.append(el('span', '', title), el('span', `soft ${state}`, note));
+  return li;
+}
+
+function until(seconds) {
+  if (seconds >= 36 * 3600) return `${Math.round(seconds / 86400)} 天`;
+  if (seconds >= 3600) return `${Math.round(seconds / 3600)} 时`;
+  return `${Math.max(1, Math.round(seconds / 60))} 分`;
+}
+
+// The bar is the quota that is left, the tick is the time that is left. A bar that ends short
+// of its tick is being used up faster than the week passes.
+function quotaRow(key, name, pool) {
+  const li = el('li', key === 'antigravity_claude' ? 'sub' : ''), bar = el('div', 'bar'), fill = el('i');
+  const rest = pool?.resets ? Math.max(0, pool.resets - Date.now() / 1000) : null;
+  const time = rest === null ? 0 : Math.min(100, rest / WEEK * 100);
+  fill.style.width = `${pool?.left ?? 0}%`;
+  if (pool && (pool.left < 3 || pool.left + 5 < time)) bar.classList.add('fast');
+  bar.append(fill);
+  if (rest !== null) {
+    const tick = el('b');
+    tick.style.left = `${time}%`;
+    bar.append(tick);
+  }
+  li.append(el('span', 'soft', name), bar, el('span', 'left', pool ? `${Math.round(pool.left)}%` : '—'),
+    el('span', 'time soft', rest === null ? '' : until(rest)));
   return li;
 }
 
@@ -85,14 +112,7 @@ function render({ edge, data }) {
   }
   $('running').replaceChildren(...items);
 
-  $('quota').replaceChildren(...Object.entries(NAMES).map(([key, name]) => {
-    const left = data?.quota[key];
-    const li = el('li'), bar = el('div', left < 30 ? 'bar low' : 'bar'), fill = el('i');
-    fill.style.width = `${left ?? 0}%`;
-    bar.append(fill);
-    li.append(el('span', 'soft', name), bar, el('span', '', left == null ? '—' : `${left}%`));
-    return li;
-  }));
+  $('quota').replaceChildren(...POOLS.map(([key, name]) => quotaRow(key, name, data?.quota[key])));
 }
 
 function step(dt) {

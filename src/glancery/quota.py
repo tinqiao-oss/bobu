@@ -1,7 +1,10 @@
-"""Passive quota reads and explicit, rate-limited official CLI requests."""
+"""Weekly quotas from the official command-line tools, only when asked and rate-limited.
+
+A provider can have several pools: Antigravity sells Gemini and, separately, other makers'
+models. Each pool is {"left": percent, "resets": Unix time or None}.
+"""
 
 import json
-import math
 import os
 import re
 import shutil
@@ -9,137 +12,100 @@ import signal
 import subprocess
 import threading
 import time
-from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 
 from .paths import state_dir
-from .statusline_entry import normalize_buckets, percentage
-from .store import atomic_json, clean, iso, read_json, records
+from .store import atomic_json, read_json, seconds
 
-_LOCKS = {name: threading.Lock() for name in ("claude", "codex", "antigravity")}
+PROVIDERS = ("claude", "codex", "antigravity")
+WEEK = 7 * 86400
+COOLDOWN = 300
+MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+_LOCKS = {name: threading.Lock() for name in PROVIDERS}
 _GATE = threading.Lock()
 
 
-def snapshots():
-    return state_dir() / "snapshots"
+def number(value):
+    return type(value) in (int, float) and abs(value) < 1e12
 
 
-def duration(minutes):
-    if type(minutes) not in (int, float) or not 0 < minutes < 10**9:
-        return "Unknown"
-    for unit, size in (("d", 1440), ("h", 60), ("m", 1)):
-        if minutes % size == 0:
-            return f"{minutes // size:g}{unit}"
-    return f"{minutes:g}m"
+def pool(left, resets):
+    if not number(left) or not 0 <= left <= 100:
+        raise ValueError("Expected a percentage")
+    return {"left": round(left, 2), "resets": int(resets) if number(resets) else None}
+
+
+def codex_week(limits):
+    """Codex names these fields differently in session files and in its app server."""
+    for key in ("primary", "secondary"):
+        item = limits.get(key) or {}
+        if item.get("window_minutes", item.get("windowDurationMins")) == WEEK // 60:
+            used = item.get("used_percent", item.get("usedPercent"))
+            if number(used):
+                return pool(100 - used, item.get("resets_at", item.get("resetsAt")))
+    return None
 
 
 def parse_codex(result):
-    limits = (result.get("rateLimitsByLimitId") or {}).get("codex") or result.get("rateLimits") or {}
-    windows = []
-    for key in ("primary", "secondary"):
-        item = limits.get(key) or {}
-        used = item.get("usedPercent")
-        if percentage(used):
-            windows.append({"window": duration(item.get("windowDurationMins")),
-                            "used_percent": round(used, 2), "remaining_percent": round(100 - used, 2),
-                            "resets_at": iso(item.get("resetsAt"))})
-    if not windows:
-        raise ValueError("Missing quota windows")
-    credits = limits.get("rateLimitResetCredits") or result.get("rateLimitResetCredits") or {}
-    snapshot = {"windows": windows}
-    if type(credits.get("availableCount")) is int:
-        snapshot["available_count"] = credits["availableCount"]
-    return snapshot
+    found = codex_week((result.get("rateLimitsByLimitId") or {}).get("codex") or result.get("rateLimits") or {})
+    if not found:
+        raise ValueError("Missing the weekly window")
+    return {"codex": found}
 
 
 def parse_antigravity(result):
-    windows = normalize_buckets(result["command"]["data"]["groups"])
-    if not windows:
-        raise ValueError("Missing quota buckets")
-    return {"windows": windows}
+    pools = {}
+    for group in result["command"]["data"]["groups"]:
+        name = "antigravity_claude" if "claude" in str(group.get("name")).lower() else "antigravity"
+        for item in group.get("buckets") or []:
+            if item.get("window") == "weekly" and name not in pools:
+                pools[name] = pool(item["remaining_fraction"] * 100, seconds(item.get("reset_time")))
+    if not pools:
+        raise ValueError("Missing weekly buckets")
+    return pools
 
 
-def parse_claude(text):
-    """The reset time in this text has no year and a named zone, so it is left out."""
-    windows = [{"window": window, "used_percent": float(found[1])}
-               for window, label in (("5h", "Current session"), ("7d", r"Current week \(all models\)"))
-               if (found := re.search(label + r": (\d+(?:\.\d+)?)% used", text))]
-    if not windows:
-        raise ValueError("Missing usage lines")
-    return {"windows": windows}
+def claude_reset(text, now):
+    """"Dec 29, 12pm": local time without a year, so take the one that falls in the coming week."""
+    found = re.match(r"([A-Z][a-z]{2}) (\d+)(?:, | at )(\d+)(?::(\d+))?(am|pm)", text)
+    if not found or found[1] not in MONTHS:
+        return None
+    month, day = MONTHS.index(found[1]) + 1, int(found[2])
+    hour, minute = int(found[3]) % 12 + 12 * (found[5] == "pm"), int(found[4] or 0)
+    year = datetime.fromtimestamp(now).year
+    for candidate in (year, year + 1):
+        try:
+            stamp = datetime(candidate, month, day, hour, minute).timestamp()
+        except ValueError:
+            continue
+        if now - 3600 <= stamp <= now + WEEK + 86400:
+            return stamp
+    return None
+
+
+def parse_claude(text, now=None):
+    found = re.search(r"Current week \(all models\): (\d+(?:\.\d+)?)% used(?:\W+resets (.*))?", text)
+    if not found:
+        raise ValueError("Missing the weekly line")
+    return {"claude": pool(100 - float(found[1]), claude_reset(found[2] or "", now or time.time()))}
+
+
+def path(provider):
+    return state_dir() / "quota" / f"{provider}.json"
 
 
 def read_quotas():
-    claude = {"five_hour": None, "seven_day": None}
-    for data in records(snapshots() / "claude"):
-        stamp = iso(data.get("captured_at"))
-        for name, old in claude.items():
-            item = data.get(name)
-            if not stamp or (old and old["captured_at"] >= stamp) or not isinstance(item, dict):
-                continue
-            used = item.get("used_percent")
-            if percentage(used):
-                claude[name] = {"used_percent": used, "remaining_percent": 100 - used,
-                                "resets_at": iso(item.get("resets_at")), "captured_at": stamp,
-                                "source": "passive_statusline"}
-    manual = read_json(snapshots() / "manual/claude.json") or {}
-    stamp = iso(manual.get("captured_at"))
-    for item in normalize_buckets(manual.get("windows")):
-        name = {"5h": "five_hour", "7d": "seven_day"}.get(item["window"])
-        if name and stamp and (not claude[name] or claude[name]["captured_at"] < stamp):
-            claude[name] = {key: item[key] for key in ("used_percent", "remaining_percent", "resets_at")}
-            claude[name].update(captured_at=stamp, source="manual")
-    quotas = {"claude": claude, "codex": None, "antigravity": None}
-    for provider in ("codex", "antigravity"):
-        manual = read_json(snapshots() / "manual" / f"{provider}.json") or {}
-        stamp = iso(manual.get("captured_at"))
-        windows = normalize_buckets(manual.get("windows"))
-        if windows and stamp:
-            quotas[provider] = {"windows": windows, "captured_at": stamp, "source": "manual"}
-            if type(manual.get("available_count")) is int:
-                quotas[provider]["available_count"] = manual["available_count"]
-    for data in records(snapshots() / "antigravity"):
-        stamp = iso(data.get("quota_at") or data.get("captured_at"))
-        old = quotas["antigravity"]
-        if not stamp or (old and old["captured_at"] >= stamp):
+    """{provider: (pools, seen at)} for every provider that was ever read."""
+    result = {}
+    for provider in PROVIDERS:
+        data = read_json(path(provider)) or {}
+        try:
+            result[provider] = ({str(k): pool(v["left"], v["resets"]) for k, v in data["pools"].items()},
+                                float(data["at"]))
+        except (KeyError, TypeError, ValueError, AttributeError):
             continue
-        windows = normalize_buckets(data.get("quota"))
-        if windows:
-            quotas["antigravity"] = {"windows": windows, "captured_at": stamp,
-                                     "source": "passive_statusline"}
-    return quotas
-
-
-def cooldowns():
-    data = read_json(snapshots() / "cooldowns.json") or {}
-    now = time.time()
-    return {name: max(0, math.ceil(data[name] - now))
-            if type(data.get(name)) in (float, int) and 0 < data[name] < 1e12 else 0
-            for name in _LOCKS}
-
-
-@contextmanager
-def reservation():
-    """Serialize the short read-modify-write across CLI and server processes."""
-    with _GATE:
-        snapshots().mkdir(parents=True, exist_ok=True)
-        with open(snapshots() / ".refresh.lock", "a+", encoding="utf-8", newline="\n") as stream:
-            stream.seek(0)
-            if os.name == "nt":
-                import msvcrt
-                msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
-                try:
-                    yield
-                finally:
-                    stream.seek(0)
-                    try:
-                        msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
-                    except OSError:
-                        pass
-            else:
-                import fcntl
-                fcntl.flock(stream, fcntl.LOCK_EX)
-                yield
+    return result
 
 
 def binary(provider):
@@ -153,11 +119,8 @@ def binary(provider):
         exe = shutil.which(name)
     folder = {"agy": ".gemini/bin", "claude": ".local/bin"}.get(name)
     if not exe and folder:
-        for file in (name + ".exe", name):
-            path = Path.home() / folder / file
-            if path.is_file():
-                exe = str(path)
-                break
+        exe = next((str(file) for file in (Path.home() / folder / (name + ".exe"), Path.home() / folder / name)
+                    if file.is_file()), None)
     if not exe:
         raise FileNotFoundError(name)
     args = [exe, *{"codex": ["app-server"], "agy": ["usage", "--json"],
@@ -254,44 +217,23 @@ def request(provider):
         return result[0]
 
 
-def save_manual(provider, snapshot):
-    if provider not in _LOCKS:
-        raise ValueError("Unsupported provider")
-    windows = normalize_buckets(snapshot.get("windows"))
-    if not windows:
-        raise ValueError("Expected normalized quota windows")
-    data = {"captured_at": iso(snapshot.get("captured_at")) or iso(time.time()),
-            "windows": windows, "source": "manual"}
-    if type(snapshot.get("available_count")) is int:
-        data["available_count"] = snapshot["available_count"]
-    if len(json.dumps(data, indent=2).encode()) > 65534:
-        raise ValueError("Snapshot too large")
-    atomic_json(snapshots() / "manual" / f"{provider}.json", data)
-
-
-def refresh_quota(provider, cooldown=300):
-    def cached(**extra):
-        return {"snapshot": read_quotas()[provider],
-                "cooldown_remaining_s": cooldowns().get(provider, 0), **extra}
-
-    if provider not in _LOCKS:
-        raise ValueError("Unsupported provider")
-    lock = _LOCKS[provider]
-    if not lock.acquire(blocking=False):
-        return cached(note="Refresh in progress")
+def refresh_quota(provider):
+    """Return None when fresh data was saved, otherwise why not. Failures count towards the cooldown."""
+    if not _LOCKS[provider].acquire(blocking=False):
+        return "Refresh in progress"
     try:
-        with reservation():
-            if cooldowns()[provider]:
-                return cached(note="Cooldown active")
-            path = snapshots() / "cooldowns.json"
-            data = read_json(path) or {}
-            data[provider] = time.time() + max(300, int(cooldown))
-            atomic_json(path, data)
-        save_manual(provider, request(provider))
-        return cached()
+        with _GATE:
+            attempts = read_json(state_dir() / "quota/attempts.json") or {}
+            now = time.time()
+            if number(attempts.get(provider)) and 0 <= now - attempts[provider] < COOLDOWN:
+                return "Cooldown active"
+            attempts[provider] = now
+            atomic_json(state_dir() / "quota/attempts.json", attempts)
+        atomic_json(path(provider), {"at": time.time(), "pools": request(provider)})
+        return None
     except (TimeoutError, subprocess.TimeoutExpired):
-        return cached(error=f"{provider} timed out. Check the official CLI.")
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
-        return cached(error=f"Could not refresh {provider}. Check the official CLI and local storage.")
+        return "Timed out. Check the official CLI."
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
+        return f"Failed ({type(error).__name__}). Check the official CLI."
     finally:
-        lock.release()
+        _LOCKS[provider].release()

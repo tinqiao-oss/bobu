@@ -6,14 +6,15 @@ from support import LocalCase
 
 
 class Storage(LocalCase):
-    def test_event_and_paths(self):
+    def test_paths_and_plain_text(self):
         self.assertEqual(state_dir(), self.root)
-        event = store.write_event({"kind": "run_start", "label": "Tést"})
-        self.assertEqual(list(store.read_events()), [event])
-        path, = self.root.glob("events/*/*.json")
-        self.assertEqual(path.parent.name, event["ts"][:10])
+        path = self.root / "deep/a.json"
+        store.atomic_json(path, {"label": "Tést"})
         self.assertNotIn(b"\r", path.read_bytes())
         self.assertIn("Tést".encode(), path.read_bytes())
+        self.assertEqual([store.clean(x) for x in ("ok", "", "a\nb", "mail a@b.com", 5)], ["ok"] + [None] * 4)
+        self.assertEqual(store.seconds("2027-01-15T08:00:00Z"), 1_800_000_000)
+        self.assertIsNone(store.seconds("soon"))
 
     def test_reading_does_not_get_in_the_way(self):
         path = self.home / "a.json"
@@ -31,7 +32,7 @@ class Storage(LocalCase):
                               ("ignored.tmp", '{"a":1}')]:
             with open(self.home / name, "w", encoding="utf-8", newline="\n") as stream:
                 stream.write(content)
-        self.assertEqual(list(store.records(self.home)), [])
+            self.assertIsNone(store.read_json(self.home / name))
         self.assertIsNone(store.read_json(self.home / "absent.json"))
 
     def test_atomic_failure(self):
@@ -41,11 +42,3 @@ class Storage(LocalCase):
             store.atomic_json(target, {"new": True})
         self.assertEqual(store.read_json(target), {"old": True})
         self.assertEqual(list(self.home.glob("*.tmp")), [])
-
-    def test_prune_only_old_days(self):
-        old = self.root / "events/2000-01-01"
-        store.atomic_json(old / "a.json", {})
-        store.write_event({"kind": "run_start"})
-        store.prune()
-        self.assertFalse(old.exists())
-        self.assertEqual(len(list(store.read_events())), 1)

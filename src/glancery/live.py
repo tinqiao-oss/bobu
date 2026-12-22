@@ -18,17 +18,13 @@ from pathlib import Path
 
 from . import proc, transcript
 from .paths import state_dir
-from .store import clean, iso, open_shared, read_json
+from .quota import codex_week
+from .store import clean, open_shared, read_json, seconds
 
 DONE_FOR = 600
 CODEX_SILENT = 1800
 ANTIGRAVITY_QUIET = 60
 TAIL = 1024 * 1024
-
-
-def seconds(value):
-    stamp = iso(value)
-    return transcript.seconds(stamp) if stamp else None
 
 
 def row(source, session, title, state, since):
@@ -53,7 +49,7 @@ class Claude:
             if not found:
                 return {}
             self.paths[session] = str(found)
-        return transcript.inspect("claude", session, self.paths[session])
+        return transcript.claude(self.paths[session])
 
     def sessions(self):
         """Read files that changed. Claude rewrites them in place, so a half-written one keeps its last content."""
@@ -117,7 +113,7 @@ class Rollout:
         self.path = path
         self.offset = None
         self.meta = {}
-        self.turn = self.started = self.active = self.limits = None
+        self.turn = self.started = self.active = self.week = None
 
     def update(self):
         # Windows reports an old size and time for files that are still open, so measure by seeking.
@@ -174,7 +170,12 @@ class Rollout:
             if kind == "task_started":
                 self.started = stamp
         elif kind == "token_count" and isinstance(payload.get("rate_limits"), dict):
-            self.limits = (stamp, payload["rate_limits"])
+            try:
+                found = codex_week(payload["rate_limits"])
+            except (ValueError, TypeError, AttributeError):
+                return
+            if found:
+                self.week = found, stamp
 
 
 class Codex:
@@ -182,7 +183,7 @@ class Codex:
         self.root = Path(os.getenv("CODEX_HOME") or Path.home() / ".codex")
         self.files = {}
         self.full_scan = 0
-        self.limits = None
+        self.week = None
 
     def scan(self, now):
         """Two days of files every time, two weeks now and then for resumed sessions."""
@@ -200,8 +201,8 @@ class Codex:
                 item.update()
             except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
                 continue
-            if item.limits and (not self.limits or item.limits[0] > self.limits[0]):
-                self.limits = item.limits
+            if item.week and (not self.week or item.week[1] > self.week[1]):
+                self.week = item.week
 
     def rows(self, now):
         self.scan(now)
@@ -216,21 +217,8 @@ class Codex:
                 state, since = "done", item.active
             else:
                 continue
-            title = transcript.inspect("codex", session, None).get("title")
+            title = transcript.codex_title(self.root, session)
             yield row("codex", session, title or untitled("Codex", item.meta.get("cwd")), state, since)
-
-    def weekly(self, now):
-        """Remaining percent of the weekly window and when it was seen, or None."""
-        if not self.limits:
-            return None
-        stamp, limits = self.limits
-        for key in ("primary", "secondary"):
-            item = limits.get(key)
-            if isinstance(item, dict) and item.get("window_minutes") == 10080:
-                used, resets = item.get("used_percent"), item.get("resets_at")
-                if type(used) in (int, float) and 0 <= used <= 100 and (type(resets) not in (int, float) or resets > now):
-                    return 100 - used, stamp
-        return None
 
 
 class Antigravity:
