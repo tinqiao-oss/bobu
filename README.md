@@ -31,7 +31,7 @@ A row with running subagents lists them as `subs`, each with a `source` and a `t
 
 - Claude Code: busy, waiting for you and idle, from `~/.claude/sessions/*.json`.
 - Codex: turn starts and ends and the weekly limit, from session files. They do not record approval prompts, so a waiting turn still shows as running.
-- Antigravity: last activity and whether something still runs, from its conversation index. With nothing running, a conversation shows as stopped, which can mean finished or waiting for you.
+- Antigravity: last activity and whether something still runs, from its conversation index, and the status of the last steps, from the conversation's own database. A conversation that ended without a complete reply, for example because it was cancelled or failed, shows as stopped.
 
 None of these formats is documented, so an update to a tool may break them.
 

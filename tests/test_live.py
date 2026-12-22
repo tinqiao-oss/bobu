@@ -181,6 +181,27 @@ class AntigravitySessions(Cases):
         database.commit()
         database.close()
 
+    def steps(self, sid, *steps):
+        path = self.home / f".gemini/antigravity/conversations/{sid}.db"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        database = sqlite3.connect(path)
+        database.execute("CREATE TABLE steps (idx, step_type, status)")
+        database.executemany("INSERT INTO steps VALUES (?,?,?)", [(i, *step) for i, step in enumerate(steps)])
+        database.commit()
+        database.close()
+
+    def test_the_last_step_tells_how_it_ended(self):
+        self.add("antigravity", *((sid, sid, "", 90, 200, "", busy) for sid, busy in
+                                  (("done", 0), ("cancelled", 0), ("asks", 0), ("asks too", 1), ("works", 1))))
+        self.steps("done", (132, 7), (15, 3))
+        self.steps("cancelled", (15, 3), (132, 6))
+        self.steps("asks", (15, 3), (132, 9), (132, 3))
+        self.steps("asks too", (15, 3), (132, 9))
+        self.steps("works", (15, 3))
+        self.assertEqual({r["title"]: (r["state"], NOW - r["since"]) for r in live.Antigravity().rows(NOW)}, {
+            "done": ("done", 90), "cancelled": ("stopped", 90), "asks": ("waiting", 90), "asks too": ("waiting", 90),
+            "works": ("running", 200)})
+
     def test_activity(self):
         self.add("antigravity", ("run", "Title", "", 3, 80, "", 1), ("quiet", "", "", 90, 200), ("old", "", "", 900, 999),
                  ("long", "Audit", "", 700, 800, "", 1), ("crashed", "", "", 1900, 1950, "", 1),

@@ -3,7 +3,7 @@
 - Claude Code lists its own sessions, with a live status, in ~/.claude/sessions/<pid>.json.
 - Codex writes turn starts, turn ends and its weekly limit to each session file.
 - Antigravity indexes conversations in SQLite, with their last activity and whether anything
-  still runs in them. One that stopped may be finished or may be waiting for an answer.
+  still runs in them. Each conversation has its own database with the status of every step.
 - Any other program can report its own runs with one small file each, see Runs.
 
 Subagents are not rows of their own. The row of the session that started them lists those still
@@ -264,8 +264,28 @@ class Codex:
 
 
 class Antigravity:
+    # Step types and statuses as numbered by Antigravity.
+    REPLY, DONE, WAITING = 15, 3, 9
     QUERY = ("SELECT conversation_id, title, workspace_uris, source, last_modified_time, last_user_input_time, not_fully_idle, "
              "parent_conversation_id, agent_name FROM conversation_summaries WHERE last_modified_time > ?")
+
+    def state(self, path, busy):
+        steps = []
+        if path.is_file():
+            try:
+                database = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.2)
+                try:
+                    steps = database.execute("SELECT step_type, status FROM steps ORDER BY idx DESC LIMIT 20").fetchall()
+                finally:
+                    database.close()
+            except sqlite3.Error:
+                pass
+        if any(status == self.WAITING for _, status in steps):
+            return "waiting"
+        if busy:
+            return "running"
+        # Anything but a complete reply at the end means cancelled, failed or unknown.
+        return "done" if steps and steps[0] == (self.REPLY, self.DONE) else "stopped"
 
     def rows(self, now):
         found, subs = {}, {}
@@ -291,12 +311,15 @@ class Antigravity:
                     continue
                 if clean(session) and modified and (session not in found or modified > found[session][0]):
                     headless = "CLI" in str(source) or (session in found and found[session][3])
-                    found[session] = modified, asked, clean(title) or untitled("Gemini", str(cwd).strip('[]"')), headless, busy
-        for session, (modified, asked, title, headless, busy) in found.items():
-            if not busy and (headless or now - modified >= DONE_FOR):
+                    found[session] = modified, asked, clean(title) or untitled("Gemini", str(cwd).strip('[]"')), headless, busy, path.parent
+        for session, (modified, asked, title, headless, busy, folder) in found.items():
+            if not busy and headless:
                 continue
-            since = (asked if asked and asked > now - 86400 * 7 else modified) if busy else modified
-            yield row("antigravity", session, title, "running" if busy else "stopped", since,
+            state = self.state(folder / "conversations" / f"{session}.db", busy)
+            if state in ("done", "stopped") and now - modified >= DONE_FOR:
+                continue
+            since = asked if state == "running" and asked and asked > now - 86400 * 7 else modified
+            yield row("antigravity", session, title, state, since,
                       sorted(subs.get(session, {}).values()))
 
 
