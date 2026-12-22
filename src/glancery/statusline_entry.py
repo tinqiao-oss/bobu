@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -180,6 +181,20 @@ def capture(provider, data):
         atomic_json(path, snapshot)
 
 
+def shell(provider, command):
+    """Claude Code on Windows runs status lines in Git Bash, or PowerShell without it."""
+    if provider != "claude" or os.name != "nt":
+        return {"args": command, "shell": True}
+    git = shutil.which("git")
+    roots = list(Path(git).parents)[1:3] if git else []
+    roots.append(Path(os.getenv("PROGRAMFILES") or "C:/Program Files") / "Git")
+    override = os.getenv("CLAUDE_CODE_GIT_BASH_PATH")
+    for bash in [Path(override)] if override else [root / "bin/bash.exe" for root in roots]:
+        if bash.is_file():
+            return {"args": [str(bash), "-c", command]}
+    return {"args": ["powershell", "-NoProfile", "-Command", command]}
+
+
 def main():
     provider = sys.argv[1]
     raw = sys.stdin.buffer.read()
@@ -191,7 +206,7 @@ def main():
         state = read(state_dir() / "install_state.json")
         command = state[provider]["original"]["command"]
         if command and "statusline_entry.py" not in command:
-            output = subprocess.run(command, shell=True, input=raw, stdout=subprocess.PIPE,
+            output = subprocess.run(**shell(provider, command), input=raw, stdout=subprocess.PIPE,
                                     stderr=subprocess.DEVNULL, timeout=4).stdout
             sys.stdout.buffer.write(output)
 

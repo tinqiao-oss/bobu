@@ -151,7 +151,8 @@ def capture():
     if not session:
         return
     event = {"source": provider, "session_id": session, "kind": kind,
-             "cwd": clean(data.get("cwd")), "model": clean(data.get("modelName" if agy else "model"))}
+             "cwd": clean(data.get("cwd")), "model": clean(data.get("modelName" if agy else "model")),
+             "transcript_path": None if agy else clean(data.get("transcript_path"))}
     if provider == "claude":
         event["turn_id"] = clean(data.get("prompt_id"))
         if name == "Notification" and data.get("notification_type", "permission_prompt") != "permission_prompt":

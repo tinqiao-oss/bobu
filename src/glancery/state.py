@@ -3,7 +3,7 @@
 import time
 from datetime import datetime
 
-from . import proc
+from . import proc, transcript
 from .paths import state_dir
 from .store import clean, iso, read_events, records
 
@@ -11,7 +11,7 @@ PRIORITY = {"waiting_approval": 0, "running": 1, "failed": 2, "disconnected": 2,
             "cancelled": 2, "idle": 3, "unknown": 4, "ended": 5}
 TERMINAL = {"turn_end", "turn_interrupted", "turn_failed"}
 FIELDS = ("model", "cwd", "label", "role", "outcome", "log_path", "parent_session_id",
-          "parent_source", "parent_run_id", "retry_of")
+          "parent_source", "parent_run_id", "retry_of", "transcript_path")
 KINDS = TERMINAL | {"session_start", "turn_start", "waiting_approval", "session_end",
                     "run_start", "run_update", "run_end", "activity", "idle"}
 
@@ -96,7 +96,31 @@ def observe(card, event):
     card["timeline"].append({"ts": ts, "kind": kind, "turn_id": clean(event.get("turn_id"))})
 
 
+def catch_up(card):
+    """Apply what the transcript shows after the last hook event."""
+    if "session_id" not in card:
+        return
+    info = transcript.inspect(card["source"], card["session_id"], card.pop("transcript_path", None))
+    if info.get("title"):
+        card["title"] = info["title"]
+    # Finished turns stay finished: bookkeeping can touch the file afterwards.
+    active_at = info.get("active_at")
+    if not active_at or active_at <= card["updated_at"]:
+        return
+    if card["status"] == "waiting_approval":
+        # Another tool finishing in parallel does not answer this prompt.
+        pending = info.get("pending_since")
+        if card["source"] != "claude" or (pending and pending <= card["updated_at"]):
+            return
+    if card["status"] in ("running", "waiting_approval"):
+        kind = "turn_interrupted" if info.get("interrupted") else "activity"
+        card.update(status="cancelled" if info.get("interrupted") else "running",
+                    updated_at=active_at, last_kind=kind)
+        card["timeline"].append({"ts": active_at, "kind": kind, "turn_id": None})
+
+
 def finalize(card, now):
+    catch_up(card)
     # Fold from the leaves so that only live descendants keep an ancestor active.
     children = card["children"]
     last_activity = card["updated_at"]
@@ -109,7 +133,7 @@ def finalize(card, now):
     if status in {"running", "waiting_approval", "idle"}:
         if card.get("pid") and card.get("process_started_at") is not None:
             if not proc.is_process_alive(card["pid"], card["process_started_at"]):
-                interrupted = card["last_kind"] in {"turn_start", "waiting_approval"}
+                interrupted = card["last_kind"] in {"turn_start", "waiting_approval", "activity"}
                 status = "disconnected" if "run_id" in card or interrupted else "ended"
         elif "run_id" not in card and status == "running" and age > 600:
             status = "unknown"

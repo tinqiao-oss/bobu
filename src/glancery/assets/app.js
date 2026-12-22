@@ -176,7 +176,7 @@ function quotaPanel(provider) {
 
 const identity = card => JSON.stringify([card.source, card.session_id, card.run_id]);
 const parts = card => (card.cwd || "").split(/[\\/]/).filter(Boolean);
-const title = card => card.label || parts(card).at(-1) || card.role || card.run_id || card.session_id;
+const title = card => card.label || card.title || parts(card).at(-1) || card.role || card.run_id || card.session_id;
 const active = card => ["running", "waiting_approval"].includes(card.status);
 const statusText = card => card.waiting_unconfirmed ? "Waiting · unconfirmed" : labels[card.status];
 

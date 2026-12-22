@@ -4,7 +4,7 @@ from support import LocalCase
 
 class Setup(LocalCase):
     def test_round_trip(self):
-        original = {"type": "command", "command": "echo existing", "padding": 3}
+        original = {"type": "command", "command": "echo existing", "padding": 3, "refreshInterval": 5}
         other = {"hooks": [{"type": "command", "command": "echo user"}]}
         for provider in installer.EVENTS:
             path, settings = installer.config_paths(provider)
@@ -30,9 +30,9 @@ class Setup(LocalCase):
             if settings:
                 wrapped_sl = store.read_json(settings)["statusLine"]
                 self.assertIn("--chain-id " + provider, wrapped_sl["command"])
+                self.assertEqual((wrapped_sl["padding"], wrapped_sl["refreshInterval"]), (3, 5))
                 if provider == "antigravity":
                     self.assertTrue(wrapped_sl.get("enabled"))
-                    self.assertEqual(wrapped_sl.get("padding"), 3)
             installer.uninstall(provider)
             installer.uninstall(provider)
             self.assertEqual(store.read_json(path), config)
@@ -46,7 +46,7 @@ class Setup(LocalCase):
         self.assertNotIn("--chain-id", data["statusLine"]["command"])
         self.assertEqual(data["hooks"]["Notification"][0]["matcher"], "permission_prompt")
         installer.uninstall("claude")
-        self.assertNotIn("statusLine", store.read_json(path))
+        self.assertEqual(store.read_json(path), {})
         installer.install("claude")
         data["statusLine"] = {"command": "echo new"}
         store.atomic_json(path, data)

@@ -95,6 +95,8 @@ def remove_hooks(config, provider, owned):
                 if not entries:
                     del hooks[name]
                 break
+    if not hooks:
+        config.pop("hooks", None)
 
 
 def add_hooks(config, provider, owned):
@@ -147,13 +149,11 @@ def configure(provider, installing):
                     raise ValueError("Untracked statusLine wrapper detected")
                 entry["original"] = original
                 args = ["--chain-id", provider]
-            wrapper = {"type": "command", "command": command("statusline", provider, *args)}
+            # Keep display options such as padding and refreshInterval.
+            wrapper = {**entry.get("original", {}), "type": "command",
+                       "command": command("statusline", provider, *args)}
             if provider == "antigravity":
                 wrapper["enabled"] = True
-                if "original" in entry:
-                    for opt in ("padding", "stack_with_default"):
-                        if opt in entry["original"]:
-                            wrapper[opt] = entry["original"][opt]
             entry["wrapper"] = wrapper
             settings["statusLine"] = wrapper
         state[provider] = entry

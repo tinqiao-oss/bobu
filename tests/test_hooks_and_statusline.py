@@ -1,8 +1,10 @@
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
+import unittest
 from pathlib import Path
 
 from glancery import hook_entry, installer, store
@@ -36,7 +38,7 @@ class Isolated(LocalCase):
     def test_claude(self):
         data = {"session_id": "abc", "prompt_id": "tt", "background_tasks": ["private"],
                 "prompt": "private", "last_assistant_message": "private",
-                "cwd": "user@example.invalid", "tool_input": "private"}
+                "cwd": "user@example.invalid", "tool_input": "private", "transcript_path": "C:/t.jsonl"}
         for name in ["SessionStart", "UserPromptSubmit", "Notification", "Stop", "StopFailure", "SessionEnd"]:
             self.invoke("claude", data, name, CLAUDE_PID=str(os.getpid()))
         events = list(store.read_events())
@@ -46,6 +48,7 @@ class Isolated(LocalCase):
         self.assertNotIn("@", str(events))
         stop = next(e for e in events if e["kind"] == "turn_end")
         self.assertEqual(stop["turn_id"], "tt")
+        self.assertEqual(stop["transcript_path"], "C:/t.jsonl")
         self.assertEqual(stop["background_tasks"], 1)
         self.assertGreater(stop["process_started_at"], 0)
 
@@ -116,3 +119,11 @@ class Isolated(LocalCase):
             installer.install(provider)
             output = self.invoke(provider, raw, "--chain-id", provider, script="statusline")
             self.assertEqual(output, raw)
+
+    @unittest.skipUnless(os.name == "nt" and shutil.which("git"), "Needs Git Bash on Windows")
+    def test_claude_chain_uses_bash_syntax_on_windows(self):
+        settings = installer.config_paths("claude")[1]
+        store.atomic_json(settings, {"statusLine": {"command": "X=ok; printf '%s' \"$X\" | tr a-z A-Z"}})
+        installer.install("claude")
+        output = self.invoke("claude", b"{}", "--chain-id", "claude", script="statusline")
+        self.assertEqual(output, b"OK")
