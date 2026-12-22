@@ -33,7 +33,7 @@ class ClaudeSessions(Cases):
         store.atomic_json(path, data)
 
     def rows(self, reader=None):
-        return {r["id"][7:]: r for r in (reader or live.Claude()).rows(NOW)}
+        return {r["id"][7:]: r for r in (reader or live.Claude()).rows(NOW) if r["state"] != "idle"}
 
     def test_states_and_times(self):
         self.session("a", "busy", promptedAt=(NOW - 90) * 1000)
@@ -96,8 +96,8 @@ class CodexSessions(Cases):
         path.parent.mkdir(parents=True, exist_ok=True)
         return path
 
-    def write(self, sid, *events, source="vscode", pad=0):
-        lines = [{"type": "session_meta", "payload": {"id": sid, "cwd": "E:\\work\\site", "source": source}}]
+    def write(self, sid, *events, source="vscode", pad=0, **meta):
+        lines = [{"type": "session_meta", "payload": {"id": sid, "cwd": "E:\\work\\site", "source": source, **meta}}]
         lines += [{"type": "filler", "text": "x" * 1000}] * pad
         self.path(sid).write_text("".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8")
         self.append(sid, *events)
@@ -119,6 +119,14 @@ class CodexSessions(Cases):
         self.write("silent", (4000, "task_started"), (3000, "other"))
         self.write("child", (100, "task_started"), source={"subagent": {}})
         self.assertEqual(self.rows(), {"run": ("running", 100), "done": ("done", 50)})
+
+    def test_running_subagents_are_listed_under_their_parent(self):
+        self.write("a", (100, "task_started"))
+        spawned = {"subagent": {"thread_spawn": {"depth": 1}}}
+        self.write("b", (50, "task_started"), source=spawned, parent_thread_id="a", agent_nickname="Huygens")
+        self.write("c", (50, "task_started"), (9, "task_complete"), source=spawned, parent_thread_id="a")
+        self.write("d", (50, "task_started"), source={"subagent": {"other": "guardian"}}, parent_thread_id="a")
+        self.assertEqual([r["subs"] for r in live.Codex().rows(NOW)], [[{"source": "codex", "title": "Huygens"}]])
 
     def test_follows_a_growing_file(self):
         self.write("a", (100, "task_started"))
@@ -164,21 +172,23 @@ class AntigravitySessions(Cases):
         path.parent.mkdir(parents=True, exist_ok=True)
         database = sqlite3.connect(path)
         database.execute("CREATE TABLE IF NOT EXISTS conversation_summaries (conversation_id, title, workspace_uris, "
-                         "source, last_modified_time, last_user_input_time, parent_conversation_id, not_fully_idle)")
+                         "source, last_modified_time, last_user_input_time, parent_conversation_id, not_fully_idle, agent_name)")
         stamp = lambda age: time.strftime("%Y-%m-%d %H:%M:%S.1234567+00:00", time.gmtime(NOW - age))
         for sid, title, source, modified, asked, *rest in rows:
             parent, busy = (rest + ["", 0][len(rest):])
-            database.execute("INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?,?,?)",
+            database.execute("INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?,?,?,'browser')",
                              (sid, title, "file:///e:/site", source, stamp(modified), stamp(asked), parent, busy))
         database.commit()
         database.close()
 
     def test_activity(self):
-        self.add("antigravity", ("run", "Title", "", 3, 80), ("quiet", "", "", 90, 200), ("old", "", "", 900, 999),
+        self.add("antigravity", ("run", "Title", "", 3, 80, "", 1), ("quiet", "", "", 90, 200), ("old", "", "", 900, 999),
                  ("long", "Audit", "", 700, 800, "", 1), ("crashed", "", "", 1900, 1950, "", 1),
-                 ("child", "", "", 3, 80, "run"), ("cli", "", "CORTEX_TRAJECTORY_SOURCE_CLI", 90, 200))
+                 ("child", "", "", 3, 80, "run"), ("old child", "", "", 90, 95, "run"), ("cli", "", "CORTEX_TRAJECTORY_SOURCE_CLI", 90, 200))
         self.add("antigravity-cli", ("cli", "", "", 80, 200))
-        rows = {r["id"][12:]: (r["title"], r["state"], NOW - r["since"]) for r in live.Antigravity().rows(NOW)}
+        found = list(live.Antigravity().rows(NOW))
+        self.assertEqual([r["subs"] for r in found if "subs" in r], [[{"source": "antigravity", "title": "browser"}]])
+        rows = {r["id"][12:]: (r["title"], r["state"], NOW - r["since"]) for r in found}
         self.assertEqual(rows, {"run": ("Title", "running", 80), "long": ("Audit", "running", 800),
                                 "quiet": ("Gemini · site", "stopped", 90)})
 
@@ -223,6 +233,45 @@ class ReportedRuns(Cases):
         reader.sources[1:] = [type("Other", (), {"rows": lambda self, now: [
             live.row("codex", "s1", "", "running", NOW), live.row("codex", "s2", "", "running", NOW)]})()]
         self.assertEqual({r["id"] for r in reader.rows()}, {"run:a", "codex:s2"})
+
+
+class Subagents(Cases):
+    def test_claude_lists_the_unfinished_ones(self):
+        folder = self.home / ".claude/projects/site"
+        for name, age, extra in (("a", 5, {}), ("b", 5, {"finished": True}), ("c", 5000, {})):
+            path = folder / f"s1/subagents/agent-{name}.meta.json"
+            store.atomic_json(path, {"description": name, **extra})
+            os.utime(path, (NOW - age, NOW - age))
+        (folder / "s1.jsonl").write_text("{}\n", encoding="utf-8")
+        store.atomic_json(self.home / ".claude/sessions/1.json", {
+            "pid": os.getpid(), "sessionId": "s1", "status": "idle", "statusUpdatedAt": (NOW - 5000) * 1000})
+        # The session itself went idle long ago, but a background subagent still works.
+        rows = live.Live().rows(NOW)
+        self.assertEqual([(r["state"], r["subs"]) for r in rows], [("running", [{"source": "claude", "title": "a"}])])
+
+    def nested(self, callers, *rows):
+        reader = live.Live()
+        run = {**live.row("run", "x", "Review", "running", NOW - 5), "by": "Review · GPT"}
+        reader.runs.callers["x"], reader.claude.pids = callers, {7: "claude:a"}
+        reader.sources = [type("Fake", (), {"rows": lambda self, now: [run, *rows]})()]
+        return {r["id"]: (r["state"], len(r.get("subs", ()))) for r in reader.rows(NOW)}
+
+    def test_a_reported_run_belongs_to_the_session_that_started_it(self):
+        claude = live.row("claude", "a", "", "idle", NOW - 900)
+        old, new, later = (live.row("antigravity", k, "", "running", NOW - age) for k, age in (("old", 90), ("new", 30), ("later", 1)))
+        self.assertEqual(self.nested([(9, "bash.exe"), (7, "claude.exe"), (8, "agy.exe")], dict(claude), dict(new)),
+                         {"claude:a": ("running", 1), "antigravity:new": ("running", 0)})
+        self.assertEqual(self.nested([(8, "agy.exe")], old, new, later),
+                         {"antigravity:old": ("running", 0), "antigravity:new": ("running", 1), "antigravity:later": ("running", 0)})
+        self.assertEqual(self.nested([(9, "explorer.exe")], dict(claude)), {"run:x": ("running", 0)})
+
+    def test_ancestors_of_a_real_process(self):
+        child = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+        try:
+            self.assertIn(os.getpid(), [pid for pid, _ in proc.ancestors(child.pid)])
+        finally:
+            child.communicate(b"\n")
+        self.assertEqual(proc.ancestors(2**31 - 5), [])
 
 
 class Feed(Cases):

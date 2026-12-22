@@ -6,6 +6,9 @@
   still runs in them. One that stopped may be finished or may be waiting for an answer.
 - Any other program can report its own runs with one small file each, see Runs.
 
+Subagents are not rows of their own. The row of the session that started them lists those still
+running under "subs".
+
 The formats of the first three are not documented. Anything unexpected drops that one session.
 Only titles, states and times leave this module.
 """
@@ -24,12 +27,13 @@ from .store import clean, open_shared, read_json, seconds
 
 DONE_FOR = 600
 SILENT = 1800
-ANTIGRAVITY_QUIET = 60
+SUBAGENT_QUIET = 60
 TAIL = 1024 * 1024
 
 
-def row(source, session, title, state, since):
-    return {"id": f"{source}:{session}", "source": source, "title": title, "state": state, "since": int(since)}
+def row(source, session, title, state, since, subs=()):
+    found = {"id": f"{source}:{session}", "source": source, "title": title, "state": state, "since": int(since)}
+    return {**found, "subs": [{"source": source, "title": t} for t in subs]} if subs else found
 
 
 def untitled(name, cwd):
@@ -66,6 +70,28 @@ class Claude:
         self.busy = set()
         self.sessions = Folder(self.root, "sessions/*.json")
         self.paths = {}
+        self.pids = {}
+        self.finished = {}
+
+    def subagents(self, session, now):
+        """Each subagent has a description file, which is marked when it ends."""
+        found = []
+        for path in Path(self.paths[session]).with_suffix("").glob("subagents/**/*.meta.json") if session in self.paths else ():
+            log = path.with_name(path.name.replace(".meta.json", ".jsonl"))
+            try:
+                changed = path.stat().st_mtime
+                if self.finished.get(path) == changed:
+                    continue
+                active = max(changed, log.stat().st_mtime) if log.exists() else changed
+            except OSError:
+                continue
+            data = read_json(path) or {}
+            if data.get("finished"):
+                # It is written again if the subagent is resumed.
+                self.finished[path] = changed
+            elif now - active < SILENT:
+                found.append(clean(data.get("description")) or clean(data.get("agentType")) or "")
+        return sorted(found)
 
     def transcript(self, session):
         if session not in self.paths:
@@ -77,6 +103,7 @@ class Claude:
 
     def rows(self, now):
         own = os.path.normcase(state_dir())
+        self.pids = {}
         for data in self.sessions.read().values():
             session, status = clean(data.get("sessionId")), data.get("status")
             pid, changed = data.get("pid"), data.get("statusUpdatedAt")
@@ -96,12 +123,13 @@ class Claude:
             elif status == "idle" and now - changed < DONE_FOR and (session in self.busy or data.get("promptedAt")):
                 state = "done"
             else:
-                continue
+                state = "idle"
+            self.pids[pid] = f"claude:{session}"
             info = self.transcript(session)
             if state == "done" and info.get("interrupted"):
-                continue
+                state = "idle"
             title = info.get("title") or clean(data.get("name")) or untitled("Claude", data.get("cwd"))
-            yield row("claude", session, title, state, changed)
+            yield row("claude", session, title, state, changed, self.subagents(session, now))
 
 
 def same_process(started, recorded):
@@ -127,7 +155,7 @@ class Rollout:
         with open_shared(self.path) as stream:
             if self.offset is None:
                 payload = json.loads(stream.readline())["payload"]
-                self.meta = {key: payload.get(key) for key in ("id", "cwd", "source")}
+                self.meta = {key: payload.get(key) for key in ("id", "cwd", "source", "parent_thread_id", "agent_nickname")}
                 self.offset = max(stream.tell(), stream.seek(0, 2) - TAIL)
             size = stream.seek(0, 2)
             if size < self.offset:
@@ -213,9 +241,15 @@ class Codex:
 
     def rows(self, now):
         self.scan(now)
+        subs = {}
+        for item in self.files.values():
+            source, parent = item.meta.get("source"), item.meta.get("parent_thread_id")
+            if (parent and isinstance(source, dict) and "thread_spawn" in str(source.get("subagent"))
+                    and item.turn == "task_started" and item.active and now - item.active < SILENT):
+                subs.setdefault(parent, []).append(clean(item.meta.get("agent_nickname")) or "")
         for item in self.files.values():
             source, session = item.meta.get("source"), clean(item.meta.get("id"))
-            # Subagents and automatic reviews carry an object here; their parent is already listed.
+            # Subagents and automatic reviews carry an object here.
             if not session or not isinstance(source, str) or not item.active:
                 continue
             if item.turn == "task_started" and now - item.active < SILENT:
@@ -225,15 +259,16 @@ class Codex:
             else:
                 continue
             title = transcript.codex_title(self.root, session)
-            yield row("codex", session, title or untitled("Codex", item.meta.get("cwd")), state, since)
+            yield row("codex", session, title or untitled("Codex", item.meta.get("cwd")), state, since,
+                      sorted(subs.get(session, ())))
 
 
 class Antigravity:
-    QUERY = ("SELECT conversation_id, title, workspace_uris, source, last_modified_time, last_user_input_time, not_fully_idle "
-             "FROM conversation_summaries WHERE last_modified_time > ? AND parent_conversation_id = ''")
+    QUERY = ("SELECT conversation_id, title, workspace_uris, source, last_modified_time, last_user_input_time, not_fully_idle, "
+             "parent_conversation_id, agent_name FROM conversation_summaries WHERE last_modified_time > ?")
 
     def rows(self, now):
-        found = {}
+        found, subs = {}, {}
         since = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(now - SILENT))
         for name in ("antigravity", "antigravity-cli"):
             path = Path.home() / ".gemini" / name / "conversation_summaries.db"
@@ -247,19 +282,22 @@ class Antigravity:
                     database.close()
             except sqlite3.Error:
                 continue
-            for session, title, cwd, source, modified, asked, busy in items:
+            for session, title, cwd, source, modified, asked, busy, parent, agent in items:
                 # Go writes nanoseconds, which datetime rejects before Python 3.11.
                 modified, asked = (seconds(f"{str(v)[:19]}+00:00") for v in (modified, asked))
+                if parent:
+                    if modified and (busy or now - modified < SUBAGENT_QUIET):
+                        subs.setdefault(parent, {})[session] = clean(title) or clean(agent) or ""
+                    continue
                 if clean(session) and modified and (session not in found or modified > found[session][0]):
                     headless = "CLI" in str(source) or (session in found and found[session][3])
                     found[session] = modified, asked, clean(title) or untitled("Gemini", str(cwd).strip('[]"')), headless, busy
         for session, (modified, asked, title, headless, busy) in found.items():
-            # A long command changes nothing for minutes, but the conversation stays marked as busy.
-            quiet = not busy and now - modified >= ANTIGRAVITY_QUIET
-            if quiet and (headless or now - modified >= DONE_FOR):
+            if not busy and (headless or now - modified >= DONE_FOR):
                 continue
-            since = modified if quiet else (asked if asked and asked > now - 86400 * 7 else modified)
-            yield row("antigravity", session, title, "stopped" if quiet else "running", since)
+            since = (asked if asked and asked > now - 86400 * 7 else modified) if busy else modified
+            yield row("antigravity", session, title, "running" if busy else "stopped", since,
+                      sorted(subs.get(session, {}).values()))
 
 
 class Runs:
@@ -275,6 +313,7 @@ class Runs:
         self.sessions = set()
         self.alive = set()
         self.lost = {}
+        self.callers = {}
 
     def rows(self, now):
         runs = self.files.read()
@@ -291,6 +330,8 @@ class Runs:
             elif name not in self.lost and self.running(data.get("pid"), started):
                 self.alive.add(name)
                 state, since = "running", started
+                if name not in self.callers:
+                    self.callers[name] = proc.ancestors(data["pid"])
             else:
                 # When it was cut off is only known if we saw it alive before.
                 state, since = "lost", self.lost.setdefault(name, now if name in self.alive else started)
@@ -313,8 +354,30 @@ class Runs:
 
 class Live:
     def __init__(self):
-        self.codex, self.runs = Codex(), Runs()
-        self.sources = [self.runs, Claude(), self.codex, Antigravity()]
+        self.claude, self.codex, self.runs = Claude(), Codex(), Runs()
+        self.sources = [self.runs, self.claude, self.codex, Antigravity()]
+
+    def caller(self, run, rows):
+        """The row of the agent session that started this run, if one did."""
+        for pid, name in self.runs.callers.get(run["id"][4:], ()):
+            if pid in self.claude.pids:
+                return next((r for r in rows if r["id"] == self.claude.pids[pid]), None)
+            source = "codex" if name.startswith("codex") else "antigravity" if name.startswith(("agy", "antigravity")) else None
+            if source:
+                # One process serves all their conversations, so take the one that was active last.
+                busy = [r for r in rows if r["source"] == source and r["state"] == "running" and r["since"] <= run["since"]]
+                return max(busy, key=lambda r: r["since"], default=None)
+        return None
+
+    def nest(self, rows):
+        for run in [r for r in rows if r["source"] == "run" and r["state"] == "running"]:
+            if parent := self.caller(run, rows):
+                parent.setdefault("subs", []).append({"source": "run", "title": run["title"], "by": run["by"]})
+                rows.remove(run)
+        for r in rows:
+            if r.get("subs") and r["state"] in ("idle", "done", "stopped"):
+                r["state"] = "running"
+        return [r for r in rows if r["state"] != "idle"]
 
     def rows(self, now=None):
         now = time.time() if now is None else now
@@ -325,5 +388,6 @@ class Live:
             except (OSError, ValueError, TypeError, AttributeError, KeyError, OverflowError, sqlite3.Error):
                 continue
         rows = [r for r in rows if r["id"].partition(":")[2] not in self.runs.sessions]
+        rows = self.nest(rows)
         order = ("waiting", "failed", "lost", "done", "stopped", "running")
         return sorted(rows, key=lambda r: (order.index(r["state"]), -r["since"], r["id"]))

@@ -40,6 +40,7 @@ let frameDirty = true;
 let last = 0;
 let ticking = false;
 let shown = null;
+let fitted = 0;
 
 // Name, logo and how the `by` of a reported run mentions it.
 const AGENTS = {
@@ -69,9 +70,20 @@ function logo(agent) {
   return img;
 }
 
+// Running subagents of these rows: the logo of who does the work, and how many.
+function chips(rows) {
+  const count = new Map();
+  for (const sub of rows.flatMap((r) => r.subs ?? [])) count.set(agentOf(sub), (count.get(agentOf(sub)) ?? 0) + 1);
+  return [...count].map(([agent, n]) => {
+    const chip = el('span', 'chip');
+    chip.append(agent ? logo(agent) : el('i', 'dot other'), `${n}`);
+    return chip;
+  });
+}
+
 function line(row) {
   const li = el('li'), agent = agentOf(row), running = row.state === 'running';
-  li.append(agent ? logo(agent) : el('i'), el('span', 'name', [row.by, row.title].filter(Boolean).join(' · ')),
+  li.append(agent ? logo(agent) : el('i'), el('span', 'name', [row.by, row.title].filter(Boolean).join(' · ')), ...chips([row]),
     el('span', `soft ${row.state}`, running ? ago(row.since) : STATE[row.state]));
   return li;
 }
@@ -87,10 +99,12 @@ function weekLeft(pool) {
   return pool?.resets ? Math.min(100, Math.max(0, pool.resets - Date.now() / 1000) / WEEK * 100) : pool?.left ?? 0;
 }
 
-// One agent in the pill. The logo is lit while it works, the dot is its most urgent other state.
+// One agent in the pill, followed by the subagents it runs. A light circles the logo while it
+// works, the dot is its most urgent other state.
 // The ring is the quota left: white, then orange for what was used up faster than the week passes.
 function badge(agent, rows, pool) {
-  const box = el('div', rows.some((r) => r.state === 'running') ? 'agent on' : 'agent');
+  const on = rows.some((r) => r.state === 'running'), subs = chips(rows);
+  const unit = el('div', subs.length ? 'unit busy' : 'unit'), box = el('div', on ? 'agent on' : 'agent');
   const left = pool?.left ?? 0, ring = document.createElementNS(SVG, 'svg');
   ring.setAttribute('viewBox', '0 0 28 28');
   const arc = (cls, from, to) => {
@@ -104,10 +118,17 @@ function badge(agent, rows, pool) {
   arc('fast', left, weekLeft(pool));
   arc('left', 0, left);
   box.append(ring, logo(agent));
+  if (on) {
+    const spin = el('i', 'spin');
+    // Every update builds new elements; this keeps the light where it was.
+    spin.style.animationDelay = `${-performance.now() % 1600}ms`;
+    box.append(spin);
+  }
   // Rows come sorted by urgency.
   const top = rows.find((r) => r.state !== 'running');
   if (top) box.append(el('i', `dot ${top.state}`));
-  return box;
+  unit.append(box, ...subs);
+  return unit;
 }
 
 // White is the quota that is left, the tick is the time that is left. Quota beyond the tick is
@@ -142,14 +163,18 @@ function render({ edge, data }) {
   const state = top?.state ?? 'calm';
   const count = `${running.length} 个在跑`;
 
-  $('pill').className = edge === 'left' || edge === 'right' ? 'tall' : '';
-  $('pill').replaceChildren(...Object.keys(AGENTS).map((k) => badge(k, rows.filter((r) => agentOf(r) === k), data?.quota[k])));
+  const tall = edge === 'left' || edge === 'right', agents = $('agents');
+  $('pill').className = tall ? 'tall' : '';
+  agents.replaceChildren(...Object.keys(AGENTS).map((k) => badge(k, rows.filter((r) => agentOf(r) === k), data?.quota[k])));
+  const length = Math.ceil(tall ? agents.offsetHeight : agents.offsetWidth) + 16;
+  if (length !== fitted) invoke('fit', { length: fitted = length });
 
   const label = $('label');
   label.className = state;
   const who = top && agentOf(top);
   label.replaceChildren(...(top ? [who ? logo(who) : el('i', `dot ${state}`)] : []), !data ? '没有数据'
     : top ? `${top.by || (who ? '' : '任务')} ${STATE[state]} · ${ago(top.since)}` : running.length ? count : '没有任务在跑');
+  if (top) label.append(...chips([top]));
   $('title').textContent = !data ? '没连上 glancery' : top ? top.title : '现在没人等你';
 
   const rest = rows.filter((r) => r !== top);

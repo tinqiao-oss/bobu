@@ -123,16 +123,16 @@ impl Place {
         }
     }
 
-    /// Three logos in a row, or in a column on the sides.
-    pub fn pill(&self) -> (f64, f64) {
+    /// The logos stand in a row, or in a column on the sides.
+    pub fn pill(&self, length: f64) -> (f64, f64) {
         match self.edge {
-            Edge::Left | Edge::Right => (44.0, 120.0),
-            _ => (120.0, 44.0),
+            Edge::Left | Edge::Right => (44.0, length),
+            _ => (length, 44.0),
         }
     }
 
-    fn pill_rect(&self, s: &Screen) -> Rect {
-        let (c, size) = (self.center(s), self.pill());
+    fn pill_rect(&self, s: &Screen, length: f64) -> Rect {
+        let (c, size) = (self.center(s), self.pill(length));
         let (dx, dy) = ((PANEL.0 - size.0) / 2.0 * s.scale, (PANEL.1 - size.1) / 2.0 * s.scale);
         let c = match self.edge {
             Edge::Top => (c.0, c.1 - dy),
@@ -208,6 +208,8 @@ pub struct Island {
     pub screen: Screen,
     /// Panel centre in screen pixels.
     pub center: (f64, f64),
+    /// Of the pill, as measured by the page.
+    pub length: f64,
     motion: Motion,
     dwell: Option<Instant>,
     left: Option<Instant>,
@@ -223,6 +225,7 @@ impl Island {
             place,
             screen,
             center: place.center(&screen),
+            length: 120.0,
             motion: Motion::Rest,
             dwell: None,
             left: None,
@@ -318,7 +321,7 @@ impl Island {
 
     fn step_closed(&mut self, now: Instant, i: &Input) {
         let pushing = self.place.pushed(&i.here, i.cursor);
-        let on_pill = self.view == View::Pill && self.place.pill_rect(&self.screen).has(i.cursor);
+        let on_pill = self.view == View::Pill && self.place.pill_rect(&self.screen, self.length).has(i.cursor);
         let need = match (pushing, self.place.edge) {
             (true, Edge::Bottom) => PUSH_DWELL_BOTTOM,
             (true, _) => PUSH_DWELL,

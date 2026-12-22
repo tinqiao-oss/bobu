@@ -1,4 +1,4 @@
-"""Creation times identify processes across PID reuse."""
+"""Creation times identify processes across PID reuse, and parents tell who started what."""
 
 import os
 import sys
@@ -54,3 +54,57 @@ def process_started_at(pid):
     except (OSError, ValueError, IndexError, OverflowError, TimeoutError):
         pass
     return None
+
+
+def _table():
+    """Parent and program name of every process."""
+    if sys.platform != "win32":
+        import subprocess
+
+        output = subprocess.run(["ps", "-eo", "pid=,ppid=,comm="], capture_output=True, timeout=2).stdout
+        rows = (line.split(None, 2) for line in output.decode(errors="replace").splitlines())
+        return {int(r[0]): (int(r[1]), os.path.basename(r[2])) for r in rows if len(r) == 3}
+    import ctypes as c
+    from ctypes import wintypes as w
+
+    class Entry(c.Structure):
+        _fields_ = [("size", w.DWORD), ("usage", w.DWORD), ("pid", w.DWORD), ("heap", c.c_size_t), ("module", w.DWORD),
+                    ("threads", w.DWORD), ("parent", w.DWORD), ("priority", w.LONG), ("flags", w.DWORD),
+                    ("name", w.WCHAR * 260)]
+
+    api = c.WinDLL("kernel32", use_last_error=True)
+    api.CreateToolhelp32Snapshot.argtypes, api.CreateToolhelp32Snapshot.restype = (w.DWORD, w.DWORD), w.HANDLE
+    api.Process32FirstW.argtypes = api.Process32NextW.argtypes = (w.HANDLE, c.POINTER(Entry))
+    api.CloseHandle.argtypes = (w.HANDLE,)
+    handle = api.CreateToolhelp32Snapshot(2, 0)
+    if handle == w.HANDLE(-1).value:
+        return {}
+    try:
+        found, entry = {}, Entry(size=c.sizeof(Entry))
+        more = api.Process32FirstW(handle, c.byref(entry))
+        while more:
+            found[entry.pid] = entry.parent, entry.name
+            more = api.Process32NextW(handle, c.byref(entry))
+        return found
+    finally:
+        api.CloseHandle(handle)
+
+
+def ancestors(pid):
+    """(pid, program name) of the processes that led to this one, nearest first."""
+    import subprocess
+
+    try:
+        table = _table()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+    found, born = [], process_started_at(pid)
+    while pid in table and born is not None:
+        pid = table[pid][0]
+        started = process_started_at(pid)
+        # A parent that is younger than its child only got the number of the real one.
+        if pid not in table or started is None or started > born + 1 or len(found) > 50:
+            break
+        found.append((pid, table[pid][1].lower()))
+        born = started
+    return found

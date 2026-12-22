@@ -10,7 +10,7 @@ use feed::Feed;
 use island::{Edge, Input, Island, Place, View, MARGIN, PANEL};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem};
@@ -25,6 +25,7 @@ const REFRESH_EVERY: Duration = Duration::from_secs(30 * 60);
 struct Shared {
     feed: Feed,
     reset: AtomicBool,
+    pill_length: AtomicU32,
     /// Last payload sent to the page, for when it loads later than the first event.
     payload: Mutex<Value>,
 }
@@ -44,7 +45,7 @@ fn payload(isl: &Island, data: &Option<Value>) -> Value {
     json!({
         "view": view,
         "edge": isl.place.edge.name(),
-        "pill": isl.place.pill(),
+        "pill": isl.place.pill(isl.length),
         "dragging": isl.dragging(),
         "bounds": (!isl.moving()).then(|| [x(a.left), y(a.top), x(a.right), y(bottom)]),
         "data": data,
@@ -77,6 +78,12 @@ fn save_place(app: &AppHandle, isl: &Island) {
 #[tauri::command]
 fn state(app: AppHandle) -> Value {
     app.state::<Shared>().payload.lock().unwrap().clone()
+}
+
+/// The page tells how long the pill has to be for what it shows.
+#[tauri::command]
+fn fit(app: AppHandle, length: u32) {
+    app.state::<Shared>().pill_length.store(length.clamp(44, 300), Relaxed);
 }
 
 /// Half-size RGBA pixels of what is behind the window, after an 8-byte size header.
@@ -113,6 +120,7 @@ fn run_loop(app: AppHandle, hwnd: win::Handle, toggle: win::Handle) {
         let (x, y) = win::cursor();
         let here = win::screen_at(x, y);
         let data = shared.feed.latest();
+        isl.length = shared.pill_length.load(Relaxed) as f64;
         if shared.reset.swap(false, Relaxed) {
             home = (0, 0);
             isl.move_to(Place::default(), win::screen_at(0, 0));
@@ -180,12 +188,13 @@ fn main() {
     let Some(toggle) = win::single_instance() else { return };
 
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![state, backdrop])
+        .invoke_handler(tauri::generate_handler![state, backdrop, fit])
         .setup(move |app| {
             let config = app.path().app_config_dir().ok().map(|d| d.join("config.json"));
             app.manage(Shared {
                 feed: Feed::start(config),
                 reset: AtomicBool::new(false),
+                pill_length: AtomicU32::new(120),
                 payload: Mutex::new(Value::Null),
             });
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())

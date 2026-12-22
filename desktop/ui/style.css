@@ -6,8 +6,17 @@ ul { list-style: none; }
 .soft { color: #ccd1df; }
 #glass { position: absolute; inset: 0; width: 100%; height: 100%; }
 #island { position: absolute; top: 50%; left: 50%; overflow: hidden; visibility: hidden; }
-#pill { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 10px; }
-#pill.tall { flex-direction: column; }
+#pill { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+#agents, .unit { display: flex; flex: none; align-items: center; }
+#agents { gap: 10px; }
+.tall #agents, .tall .unit { flex-direction: column; }
+.unit { gap: 7px; }
+/* An agent and the subagents it runs share one plate. */
+.busy { border-radius: 16px; background: rgba(255, 255, 255, .13); box-shadow: 0 0 0 2px rgba(255, 255, 255, .13); padding-right: 9px; }
+.tall .busy { padding: 0 0 7px; }
+.chip { display: inline-flex; align-items: center; gap: 4px; flex: none; font-size: 13px; line-height: 16px; font-weight: 600; color: #fff; }
+.chip img, #panel .chip img { width: 14px; height: 14px; }
+.dot.other { background: #ccd1df; }
 .agent { position: relative; flex: none; width: 28px; height: 28px; }
 .agent svg { position: absolute; inset: 0; transform: rotate(-90deg); }
 .agent circle { fill: none; stroke: #fff; stroke-width: 2; }
@@ -15,6 +24,10 @@ ul { list-style: none; }
 .agent .fast { stroke: #ff9a4d; }
 .agent img { position: absolute; inset: 6px; width: 16px; height: 16px; filter: grayscale(1) brightness(1.5); opacity: .5; }
 .agent.on img { filter: none; opacity: 1; }
+.agent.on .left, .agent.on .fast { opacity: .32; }
+.spin { position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(transparent 55%, #fff); -webkit-mask: radial-gradient(closest-side, transparent 11px, #000 11.6px); will-change: transform; animation: spin 1.6s steps(32) infinite; }
+@keyframes spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 .agent .dot { position: absolute; right: -2px; bottom: -2px; width: 9px; height: 9px; box-shadow: 0 0 0 2px rgba(28, 34, 52, .9); }
 .dot.done { background: #6fd39b; }
 .dot.stopped { background: #e6c35c; }

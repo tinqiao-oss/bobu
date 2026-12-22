@@ -25,11 +25,13 @@ glancery status
 
 A state is `running`, `waiting`, `done` or `stopped`, or for [reported runs](#report-your-own-runs) `running`, `failed` or `lost`. Finished and failed ones are listed for ten minutes.
 
+A row with running subagents lists them as `subs`, each with a `source` and a `title`. A reported run is listed there too, under the session that started it, which is found through its parent processes. Antigravity and Codex serve several conversations from one process, so there it goes to the one that was active last. Finished subagents disappear.
+
 ## Where the state comes from
 
 - Claude Code: busy, waiting for you and idle, from `~/.claude/sessions/*.json`.
 - Codex: turn starts and ends and the weekly limit, from session files. They do not record approval prompts, so a waiting turn still shows as running.
-- Antigravity: last activity and whether something still runs, from its conversation index. With nothing running, a conversation shows as stopped after a quiet minute, which can mean finished or waiting for you.
+- Antigravity: last activity and whether something still runs, from its conversation index. With nothing running, a conversation shows as stopped, which can mean finished or waiting for you.
 
 None of these formats is documented, so an update to a tool may break them.
 
