@@ -68,6 +68,13 @@ pub struct Screen {
     pub shared: [bool; 4],
 }
 
+impl Screen {
+    pub fn middle(&self) -> (i32, i32) {
+        let a = self.area;
+        (((a.left + a.right) / 2.0) as i32, ((a.top + a.bottom) / 2.0) as i32)
+    }
+}
+
 /// Attached edge plus the panel centre as a fraction of the screen.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Place {
@@ -116,16 +123,16 @@ impl Place {
         }
     }
 
-    pub fn pill(&self, waiting: bool) -> (f64, f64) {
+    /// Three logos in a row, or in a column on the sides.
+    pub fn pill(&self) -> (f64, f64) {
         match self.edge {
-            Edge::Left | Edge::Right => (98.0, 44.0),
-            _ if waiting => (238.0, 44.0),
-            _ => (150.0, 44.0),
+            Edge::Left | Edge::Right => (44.0, 120.0),
+            _ => (120.0, 44.0),
         }
     }
 
-    fn pill_rect(&self, s: &Screen, waiting: bool) -> Rect {
-        let (c, size) = (self.center(s), self.pill(waiting));
+    fn pill_rect(&self, s: &Screen) -> Rect {
+        let (c, size) = (self.center(s), self.pill());
         let (dx, dy) = ((PANEL.0 - size.0) / 2.0 * s.scale, (PANEL.1 - size.1) / 2.0 * s.scale);
         let c = match self.edge {
             Edge::Top => (c.0, c.1 - dy),
@@ -166,6 +173,7 @@ impl Place {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum View {
+    /// Only while a full-screen window covers its screen.
     Hidden,
     Pill,
     Open,
@@ -183,7 +191,6 @@ pub struct Input {
     /// The topmost window under the cursor is the island.
     pub on_island: bool,
     pub toggled: bool,
-    pub waiting: bool,
 }
 
 enum Motion {
@@ -306,17 +313,12 @@ impl Island {
     }
 
     fn resting(&self, i: &Input) -> View {
-        // Away from the edges there is nothing to push, so the pill has to stay visible.
-        if (i.waiting || self.place.edge == Edge::Free) && !i.home_covered {
-            View::Pill
-        } else {
-            View::Hidden
-        }
+        if i.home_covered { View::Hidden } else { View::Pill }
     }
 
     fn step_closed(&mut self, now: Instant, i: &Input) {
         let pushing = self.place.pushed(&i.here, i.cursor);
-        let on_pill = self.view == View::Pill && self.place.pill_rect(&self.screen, i.waiting).has(i.cursor);
+        let on_pill = self.view == View::Pill && self.place.pill_rect(&self.screen).has(i.cursor);
         let need = match (pushing, self.place.edge) {
             (true, Edge::Bottom) => PUSH_DWELL_BOTTOM,
             (true, _) => PUSH_DWELL,
@@ -362,13 +364,13 @@ mod tests {
     }
 
     impl Desk {
-        fn new(waiting: bool) -> Desk {
+        fn new() -> Desk {
             let a = screen(0.0, 5120.0, 1440.0, 1.0, [false, false, false, true]);
             let b = screen(5120.0, 2560.0, 1440.0, 1.5, [false, false, true, false]);
             let now = Instant::now();
             let input = Input {
                 cursor: (900.0, 700.0), here: a, here_covered: false, home_covered: false,
-                button: false, on_island: false, toggled: false, waiting,
+                button: false, on_island: false, toggled: false,
             };
             let mut d = Desk { isl: Island::new(Place::default(), a, now), now, input, screens: [a, b], dropped: 0 };
             d.wait(50);
@@ -418,31 +420,45 @@ mod tests {
 
     #[test]
     fn push_needs_a_dwell_and_leaving_closes() {
-        let mut d = Desk::new(false);
-        assert_eq!(d.at(2560.0, 0.0, 100), View::Hidden);
-        assert_eq!(d.at(2560.0, 40.0, 300), View::Hidden);
-        assert_eq!(d.at(2560.0, 0.0, 250), View::Open);
+        let mut d = Desk::new();
+        assert_eq!(d.at(2300.0, 0.0, 100), View::Pill);
+        assert_eq!(d.at(2300.0, 40.0, 300), View::Pill);
+        assert_eq!(d.at(2300.0, 0.0, 250), View::Open);
         assert_eq!(d.at(2560.0, 150.0, 2000), View::Open);
         assert_eq!(d.at(2560.0, 600.0, 300), View::Open);
-        assert_eq!(d.at(2560.0, 600.0, 300), View::Hidden);
+        assert_eq!(d.at(2560.0, 600.0, 300), View::Pill);
+    }
+
+    #[test]
+    fn resting_on_the_pill_opens_it() {
+        for (x, y, on, beside) in [
+            (1500.0, 130.0, (1500.0, 36.0), (1600.0, 36.0)),
+            (4800.0, 700.0, (5084.0, 750.0), (5000.0, 700.0)),
+        ] {
+            let mut d = Desk::new();
+            d.drag(x, y);
+            assert_eq!(d.at(2600.0, 600.0, 600), View::Pill);
+            assert_eq!(d.at(beside.0, beside.1, 600), View::Pill);
+            assert_eq!(d.at(on.0, on.1, 150), View::Pill);
+            assert_eq!(d.at(on.0, on.1, 200), View::Open);
+        }
     }
 
     #[test]
     fn other_drags_and_full_screen_do_not_open_it() {
-        let mut d = Desk::new(false);
+        let mut d = Desk::new();
         d.input.button = true;
-        assert_eq!(d.at(2560.0, 0.0, 500), View::Hidden);
+        assert_eq!(d.at(2560.0, 0.0, 500), View::Pill);
         d.input.button = false;
         d.input.here_covered = true;
-        assert_eq!(d.at(2560.0, 0.0, 500), View::Hidden);
-        d.input.waiting = true;
+        assert_eq!(d.at(2560.0, 0.0, 500), View::Pill);
         d.input.home_covered = true;
         assert_eq!(d.at(900.0, 700.0, 50), View::Hidden);
     }
 
     #[test]
     fn shortcut_toggles_and_an_ignored_panel_closes() {
-        let mut d = Desk::new(true);
+        let mut d = Desk::new();
         assert_eq!(d.isl.view, View::Pill);
         d.toggle();
         assert_eq!(d.isl.view, View::Open);
@@ -455,7 +471,7 @@ mod tests {
 
     #[test]
     fn a_click_does_not_move_it() {
-        let mut d = Desk::new(false);
+        let mut d = Desk::new();
         d.toggle();
         let c = d.isl.center;
         d.at(c.0, c.1, 30);
@@ -475,10 +491,10 @@ mod tests {
             (1500.0, 1250.0, Edge::Bottom, (1500.0, 1280.0), (1500.0, 1439.0)),
             (1500.0, 130.0, Edge::Top, (1500.0, 112.0), (1500.0, 0.0)),
         ] {
-            let mut d = Desk::new(false);
+            let mut d = Desk::new();
             d.drag(x, y);
             assert_eq!((d.isl.place.edge, d.isl.center, d.dropped), (edge, center, 1));
-            assert_eq!(d.at(2600.0, 600.0, 600), View::Hidden, "{edge:?}");
+            assert_eq!(d.at(2600.0, 600.0, 600), View::Pill, "{edge:?}");
             assert_eq!(d.at(push.0, push.1, 500), View::Open, "{edge:?}");
             assert_eq!(d.isl.center, center);
         }
@@ -486,7 +502,7 @@ mod tests {
 
     #[test]
     fn dropped_in_the_middle_it_floats_as_a_pill() {
-        let mut d = Desk::new(false);
+        let mut d = Desk::new();
         d.drag(2000.0, 700.0);
         assert_eq!((d.isl.place.edge, d.isl.center), (Edge::Free, (2000.0, 700.0)));
         assert_eq!(d.at(900.0, 100.0, 600), View::Pill);
@@ -496,7 +512,7 @@ mod tests {
 
     #[test]
     fn it_can_move_to_a_screen_with_another_scale() {
-        let mut d = Desk::new(true);
+        let mut d = Desk::new();
         d.drag(7200.0, 700.0);
         assert_eq!(d.isl.place.edge, Edge::Right);
         assert_eq!(d.isl.screen, d.screens[1]);
@@ -506,16 +522,16 @@ mod tests {
 
     #[test]
     fn crossing_a_shared_border_does_not_open_it() {
-        let mut d = Desk::new(false);
+        let mut d = Desk::new();
         d.drag(4800.0, 700.0);
         d.at(3000.0, 200.0, 600);
-        assert_eq!(d.at(5116.0, 700.0, 80), View::Hidden);
-        assert_eq!(d.at(5300.0, 700.0, 500), View::Hidden);
+        assert_eq!(d.at(5116.0, 700.0, 80), View::Pill);
+        assert_eq!(d.at(5300.0, 700.0, 500), View::Pill);
     }
 
     #[test]
     fn the_panel_stays_on_the_screen_in_a_corner() {
-        let mut d = Desk::new(false);
+        let mut d = Desk::new();
         d.drag(100.0, 1400.0);
         let r = Rect::around(d.isl.center, PANEL, 1.0);
         assert!(r.left >= 0.0 && r.bottom <= d.screens[0].work_bottom, "{r:?}");

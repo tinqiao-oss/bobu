@@ -19,18 +19,14 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 const WINDOW: (f64, f64) = (PANEL.0 + 2.0 * MARGIN, PANEL.1 + 2.0 * MARGIN);
 const HIDE_ANIMATION: Duration = Duration::from_millis(600);
+/// The pill always shows quotas, so they are asked for now and then without being opened.
+const REFRESH_EVERY: Duration = Duration::from_secs(30 * 60);
 
 struct Shared {
     feed: Feed,
     reset: AtomicBool,
     /// Last payload sent to the page, for when it loads later than the first event.
     payload: Mutex<Value>,
-}
-
-/// Something waits for the user: a question, an approval or a finished task.
-fn wants_attention(data: &Option<Value>) -> bool {
-    let rows = data.as_ref().and_then(|d| d["rows"].as_array());
-    rows.is_some_and(|rows| rows.iter().any(|r| r["state"] != "running"))
 }
 
 fn payload(isl: &Island, data: &Option<Value>) -> Value {
@@ -48,7 +44,7 @@ fn payload(isl: &Island, data: &Option<Value>) -> Value {
     json!({
         "view": view,
         "edge": isl.place.edge.name(),
-        "pill": isl.place.pill(wants_attention(data)),
+        "pill": isl.place.pill(),
         "dragging": isl.dragging(),
         "bounds": (!isl.moving()).then(|| [x(a.left), y(a.top), x(a.right), y(bottom)]),
         "data": data,
@@ -69,8 +65,7 @@ fn load_place(app: &AppHandle) -> Option<(Place, (i32, i32))> {
 }
 
 fn save_place(app: &AppHandle, isl: &Island) {
-    let a = isl.screen.area;
-    let on = [((a.left + a.right) / 2.0) as i32, ((a.top + a.bottom) / 2.0) as i32];
+    let on = isl.screen.middle();
     let v = json!({"edge": isl.place.edge.name(), "x": isl.place.x, "y": isl.place.y, "screen": on});
     let Some(file) = place_file(app) else { return };
     let done = std::fs::create_dir_all(file.parent().unwrap()).and_then(|_| std::fs::write(&file, v.to_string()));
@@ -102,6 +97,8 @@ fn run_loop(app: AppHandle, hwnd: win::Handle, toggle: win::Handle) {
     let shared = app.state::<Shared>();
     let (place, on) = load_place(&app).unwrap_or((Place::default(), (0, 0)));
     let mut isl = Island::new(place, win::screen_at(on.0, on.1), Instant::now());
+    let mut home = on;
+    let mut refreshed = Instant::now();
     let mut hide_at: Option<Instant> = None;
     let mut sent = Value::Null;
     let mut shown_at = (f64::NAN, f64::NAN);
@@ -117,8 +114,22 @@ fn run_loop(app: AppHandle, hwnd: win::Handle, toggle: win::Handle) {
         let here = win::screen_at(x, y);
         let data = shared.feed.latest();
         if shared.reset.swap(false, Relaxed) {
+            home = (0, 0);
             isl.move_to(Place::default(), win::screen_at(0, 0));
             save_place(&app, &isl);
+        }
+        // Screens come and go, change size or are not ready yet right after signing in.
+        if isl.view == View::Open {
+            home = isl.screen.middle();
+        } else {
+            let screen = win::screen_at(home.0, home.1);
+            if screen != isl.screen {
+                isl.move_to(isl.place, screen);
+            }
+        }
+        if now - refreshed >= REFRESH_EVERY {
+            refreshed = now;
+            shared.feed.refresh();
         }
         let here_covered = win::fullscreen(&here, hwnd);
         let dropped = isl.step(now, &Input {
@@ -129,7 +140,6 @@ fn run_loop(app: AppHandle, hwnd: win::Handle, toggle: win::Handle) {
             button: win::button_down(),
             on_island: win::hits(hwnd, x, y),
             toggled: win::hotkey_pressed() | win::signalled(toggle.0),
-            waiting: wants_attention(&data),
         });
         if dropped {
             save_place(&app, &isl);

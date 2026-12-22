@@ -10,8 +10,8 @@ is not on `PATH`, name the command in `%APPDATA%\dev.glancery.desktop\config.jso
 {"feed": ["C:/path/to/python.exe", "-m", "glancery", "feed"]}
 ```
 
-Quotas are refreshed through the official command-line tools when the island starts or opens,
-and only if they are more than ten minutes old.
+Quotas are refreshed through the official command-line tools when the island starts or opens and
+every half hour, and only if they are more than ten minutes old.
 
 On each quota bar, the tick shows how much of the week is left and white is the quota left for it.
 Green beyond the tick is spare. Orange before the tick was used up faster than the week passes: at this
@@ -21,15 +21,22 @@ pace the quota runs out before it resets. The indented Claude row is Antigravity
 - Drag the open panel anywhere. Let go near an edge and it attaches there, and opens from that edge from then on.
   Let go in the open and it floats as a pill; rest the cursor on it to open it. The place is remembered
   (`%APPDATA%\dev.glancery.desktop\place.json`); the tray menu moves it back to the top.
-- A small pill stays visible while an agent waits for you (orange), or in the ten minutes after one finished (green) or a
-  [reported run](../README.md#report-your-own-runs) failed or was cut off (red), or one went
-  quiet (yellow, Antigravity only: it may be done or may need you). Clicks go through it. Otherwise the island is hidden.
-- It stays out of the way of full-screen windows and while a mouse button is held.
+- Closed, it is a small pill with one logo each for Claude, Codex and Gemini, stacked on the left and right edges. Clicks go through it.
+  - The logo is lit while that agent works and grey otherwise.
+  - The ring is the weekly quota left. Orange on it means the same as on the bars; spare quota is not marked.
+  - A dot shows that it waits for you (orange), or for ten minutes that it finished (green), that a
+    [reported run](../README.md#report-your-own-runs) failed or was cut off (red), or that it went quiet
+    (yellow, Antigravity only: it may be done or may need you).
+  - A reported run counts for the agent that its `by` names, such as `Review · GPT`. Others appear only in the open panel.
+- It hides from full-screen windows and does not open while a mouse button is held.
 - Quit from the tray icon.
 
 The glass bends and blurs the pixels behind the window. They are read from the screen only while
 the island is visible, used by the shader and dropped; nothing is stored or sent. To avoid
 filming itself, the island is excluded from capture, so it does not appear in screenshots or recordings.
+
+The logos belong to Anthropic, OpenAI and Google and only name their products. The files come from
+[lobehub/lobe-icons](https://github.com/lobehub/lobe-icons) (MIT).
 
 ```
 cargo build --release

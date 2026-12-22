@@ -21,7 +21,7 @@ function restAt({ view, edge, pill: [w, h] }) {
   if (view === 'open') return { ...PANEL, x: 0, y: 0, r: 38, panel: 1, seen: 1 };
   const [sx, sy] = SIDE[edge], out = view === 'hidden' ? 1 : 0;
   return {
-    w, h, r: h / 2, panel: 0, seen: 1 - out,
+    w, h, r: Math.min(w, h) / 2, panel: 0, seen: 1 - out,
     x: sx * ((PANEL.w - w) / 2 + out * (w + GAP + 12)),
     y: sy * ((PANEL.h - h) / 2 + out * (h + GAP + 12)),
   };
@@ -29,7 +29,7 @@ function restAt({ view, edge, pill: [w, h] }) {
 
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 const glass = createGlass($('glass'));
-let goal = restAt({ view: 'hidden', edge: 'top', pill: [238, 44] });
+let goal = restAt({ view: 'hidden', edge: 'top', pill: [120, 44] });
 const now = { ...goal };
 const speed = Object.fromEntries(KEYS.map((k) => [k, 0]));
 let view = 'hidden';
@@ -41,9 +41,15 @@ let last = 0;
 let ticking = false;
 let shown = null;
 
-const NAMES = { claude: 'Claude', codex: 'Codex', antigravity: 'Gemini' };
-const POOLS = [['claude', 'Claude'], ['codex', 'Codex'], ['antigravity', 'Gemini'], ['antigravity_claude', 'Claude']];
+// Name, logo and how the `by` of a reported run mentions it.
+const AGENTS = {
+  claude: ['Claude', 'claude', /claude/i],
+  codex: ['Codex', 'openai', /codex|gpt/i],
+  antigravity: ['Gemini', 'gemini', /gemini|antigravity/i],
+};
+const POOLS = [['claude', 'claude'], ['codex', 'codex'], ['antigravity', 'antigravity'], ['antigravity_claude', 'claude']];
 const WEEK = 7 * 86400;
+const SVG = 'http://www.w3.org/2000/svg';
 // What each state is called in the panel heading, before the time.
 const STATE = { waiting: '在等你', failed: '失败了', lost: '断了', done: '做完了', stopped: '停下了' };
 
@@ -53,9 +59,20 @@ function ago(since) {
   return `${Math.floor(minutes / 60)} 时 ${minutes % 60} 分`;
 }
 
-function line(title, note, state) {
-  const li = el('li');
-  li.append(el('span', '', title), el('span', `soft ${state}`, note));
+function agentOf(row) {
+  return AGENTS[row.source] ? row.source : Object.keys(AGENTS).find((k) => AGENTS[k][2].test(row.by));
+}
+
+function logo(agent) {
+  const img = el('img');
+  [img.alt, img.src] = [AGENTS[agent][0], `logos/${AGENTS[agent][1]}.svg`];
+  return img;
+}
+
+function line(row) {
+  const li = el('li'), agent = agentOf(row), running = row.state === 'running';
+  li.append(agent ? logo(agent) : el('i'), el('span', 'name', [row.by, row.title].filter(Boolean).join(' · ')),
+    el('span', `soft ${row.state}`, running ? ago(row.since) : STATE[row.state]));
   return li;
 }
 
@@ -65,12 +82,40 @@ function until(seconds) {
   return `${Math.max(1, Math.round(seconds / 60))} 分`;
 }
 
+// How much of the week is left, in percent; a pool without a reset time counts as on pace.
+function weekLeft(pool) {
+  return pool?.resets ? Math.min(100, Math.max(0, pool.resets - Date.now() / 1000) / WEEK * 100) : pool?.left ?? 0;
+}
+
+// One agent in the pill. The logo is lit while it works, the dot is its most urgent other state.
+// The ring is the quota left: white, then orange for what was used up faster than the week passes.
+function badge(agent, rows, pool) {
+  const box = el('div', rows.some((r) => r.state === 'running') ? 'agent on' : 'agent');
+  const left = pool?.left ?? 0, ring = document.createElementNS(SVG, 'svg');
+  ring.setAttribute('viewBox', '0 0 28 28');
+  const arc = (cls, from, to) => {
+    if (to - from < 0.5) return;
+    const c = document.createElementNS(SVG, 'circle');
+    for (const [k, v] of Object.entries({ class: cls, cx: 14, cy: 14, r: 13, pathLength: 100,
+      'stroke-dasharray': `${to - from} 100`, 'stroke-dashoffset': -from })) c.setAttribute(k, v);
+    ring.append(c);
+  };
+  arc('track', 0, 100);
+  arc('fast', left, weekLeft(pool));
+  arc('left', 0, left);
+  box.append(ring, logo(agent));
+  // Rows come sorted by urgency.
+  const top = rows.find((r) => r.state !== 'running');
+  if (top) box.append(el('i', `dot ${top.state}`));
+  return box;
+}
+
 // White is the quota that is left, the tick is the time that is left. Quota beyond the tick is
 // spare (green); a gap before it was used up faster than the week passes (orange).
-function quotaRow(key, name, pool) {
+function quotaRow(key, agent, pool) {
   const li = el('li', key === 'antigravity_claude' ? 'sub' : ''), bar = el('div', 'bar');
   const rest = pool?.resets ? Math.max(0, pool.resets - Date.now() / 1000) : null;
-  const left = pool?.left ?? 0, time = rest === null ? left : Math.min(100, rest / WEEK * 100);
+  const left = pool?.left ?? 0, time = weekLeft(pool);
   const part = (cls, from, to) => {
     const i = el('i', cls);
     i.style.left = `${from}%`;
@@ -85,7 +130,7 @@ function quotaRow(key, name, pool) {
     tick.style.left = `${time}%`;
     bar.append(tick);
   }
-  li.append(el('span', 'soft', name), bar, el('span', 'left', pool ? `${Math.round(pool.left)}%` : '—'),
+  li.append(logo(agent), bar, el('span', 'left', pool ? `${Math.round(pool.left)}%` : '—'),
     el('span', 'time soft', rest === null ? '' : until(rest)));
   return li;
 }
@@ -97,20 +142,19 @@ function render({ edge, data }) {
   const state = top?.state ?? 'calm';
   const count = `${running.length} 个在跑`;
 
-  const narrow = edge === 'left' || edge === 'right';
-  $('pill').className = state;
-  $('pill-title').textContent = narrow ? '' : top ? top.title : count;
-  $('pill-time').textContent = top ? ago(top.since) : '';
+  $('pill').className = edge === 'left' || edge === 'right' ? 'tall' : '';
+  $('pill').replaceChildren(...Object.keys(AGENTS).map((k) => badge(k, rows.filter((r) => agentOf(r) === k), data?.quota[k])));
 
   const label = $('label');
   label.className = state;
-  label.replaceChildren(...(top ? [el('i', 'dot')] : []), !data ? '没有数据'
-    : top ? `${top.by || NAMES[top.source] || '任务'} ${STATE[state]} · ${ago(top.since)}` : running.length ? count : '没有任务在跑');
+  const who = top && agentOf(top);
+  label.replaceChildren(...(top ? [who ? logo(who) : el('i', `dot ${state}`)] : []), !data ? '没有数据'
+    : top ? `${top.by || (who ? '' : '任务')} ${STATE[state]} · ${ago(top.since)}` : running.length ? count : '没有任务在跑');
   $('title').textContent = !data ? '没连上 glancery' : top ? top.title : '现在没人等你';
 
   const rest = rows.filter((r) => r !== top);
   const fits = rest.length > 2 ? 1 : 2;
-  const items = rest.slice(0, fits).map((r) => line([r.by, r.title].filter(Boolean).join(' · '), r.state === 'running' ? ago(r.since) : STATE[r.state], r.state));
+  const items = rest.slice(0, fits).map(line);
   if (rest.length > fits) {
     const more = el('li');
     more.append(el('span', 'more', `还有 ${rest.length - fits} 个`));
@@ -118,7 +162,7 @@ function render({ edge, data }) {
   }
   $('running').replaceChildren(...items);
 
-  $('quota').replaceChildren(...POOLS.map(([key, name]) => quotaRow(key, name, data?.quota[key])));
+  $('quota').replaceChildren(...POOLS.map(([key, agent]) => quotaRow(key, agent, data?.quota[key])));
 }
 
 function step(dt) {
@@ -177,7 +221,7 @@ async function film() {
   while (view !== 'hidden' || ticking) {
     const start = performance.now();
     if (glass.setBackdrop(await invoke('backdrop'))) { frameDirty = true; wake(); }
-    const gap = dragging ? 12 : view === 'open' || ticking ? 33 : 100;
+    const gap = dragging ? 12 : view === 'open' || ticking ? 33 : 250;
     await new Promise((r) => setTimeout(r, Math.max(4, gap - (performance.now() - start))));
   }
   filming = false;

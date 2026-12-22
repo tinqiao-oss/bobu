@@ -43,7 +43,7 @@ void main() {
     vec2 e = vec2(.75, 0.);
     vec2 n = normalize(vec2(sd(p + e.xy, box.zw, radius) - sd(p - e.xy, box.zw, radius),
                             sd(p + e.yx, box.zw, radius) - sd(p - e.yx, box.zw, radius)) + 1e-5);
-    float bezel = min(20., box.w * .7);
+    float bezel = min(20., min(box.z, box.w) * .7);
     float t = clamp(1. + d / bezel, 0., 1.);          // 0 in the flat middle, 1 at the rim
     float bend = 1. - sqrt(max(0., 1. - t * t));      // slope of a round lens edge
     vec2 from = at - n * bend * bezel * 1.7;
@@ -124,7 +124,7 @@ export function createGlass(canvas) {
       const s = Math.min(1, Math.max(0, seen));
       gl.uniform1f(u.seen, s);
       gl.uniform1f(u.fade, fades ? s : 1);
-      gl.uniform1f(u.radius, Math.min(r, h / 2));
+      gl.uniform1f(u.radius, Math.min(r, w / 2, h / 2));
       gl.uniform1f(u.dpr, dpr);
       gl.uniform1f(u.live, live);
       gl.clearColor(0, 0, 0, 0);
