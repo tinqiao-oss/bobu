@@ -164,20 +164,23 @@ class AntigravitySessions(Cases):
         path.parent.mkdir(parents=True, exist_ok=True)
         database = sqlite3.connect(path)
         database.execute("CREATE TABLE IF NOT EXISTS conversation_summaries (conversation_id, title, workspace_uris, "
-                         "source, last_modified_time, last_user_input_time, parent_conversation_id)")
+                         "source, last_modified_time, last_user_input_time, parent_conversation_id, not_fully_idle)")
         stamp = lambda age: time.strftime("%Y-%m-%d %H:%M:%S.1234567+00:00", time.gmtime(NOW - age))
-        for sid, title, source, modified, asked, *parent in rows:
-            database.execute("INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?,?)",
-                             (sid, title, "file:///e:/site", source, stamp(modified), stamp(asked), *(parent or [""])))
+        for sid, title, source, modified, asked, *rest in rows:
+            parent, busy = (rest + ["", 0][len(rest):])
+            database.execute("INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?,?,?)",
+                             (sid, title, "file:///e:/site", source, stamp(modified), stamp(asked), parent, busy))
         database.commit()
         database.close()
 
     def test_activity(self):
         self.add("antigravity", ("run", "Title", "", 3, 80), ("quiet", "", "", 90, 200), ("old", "", "", 900, 999),
+                 ("long", "Audit", "", 700, 800, "", 1), ("crashed", "", "", 1900, 1950, "", 1),
                  ("child", "", "", 3, 80, "run"), ("cli", "", "CORTEX_TRAJECTORY_SOURCE_CLI", 90, 200))
         self.add("antigravity-cli", ("cli", "", "", 80, 200))
         rows = {r["id"][12:]: (r["title"], r["state"], NOW - r["since"]) for r in live.Antigravity().rows(NOW)}
-        self.assertEqual(rows, {"run": ("Title", "running", 80), "quiet": ("Gemini · site", "stopped", 90)})
+        self.assertEqual(rows, {"run": ("Title", "running", 80), "long": ("Audit", "running", 800),
+                                "quiet": ("Gemini · site", "stopped", 90)})
 
 
 class ReportedRuns(Cases):

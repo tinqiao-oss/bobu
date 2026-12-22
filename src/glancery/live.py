@@ -2,8 +2,8 @@
 
 - Claude Code lists its own sessions, with a live status, in ~/.claude/sessions/<pid>.json.
 - Codex writes turn starts, turn ends and its weekly limit to each session file.
-- Antigravity indexes conversations in SQLite. Only their last activity is live, so a
-  conversation that went quiet may be finished or may be waiting for an answer.
+- Antigravity indexes conversations in SQLite, with their last activity and whether anything
+  still runs in them. One that stopped may be finished or may be waiting for an answer.
 - Any other program can report its own runs with one small file each, see Runs.
 
 The formats of the first three are not documented. Anything unexpected drops that one session.
@@ -23,7 +23,7 @@ from .quota import codex_week, number
 from .store import clean, open_shared, read_json, seconds
 
 DONE_FOR = 600
-CODEX_SILENT = 1800
+SILENT = 1800
 ANTIGRAVITY_QUIET = 60
 TAIL = 1024 * 1024
 
@@ -198,7 +198,7 @@ class Codex:
         if now - self.full_scan > 30:
             self.full_scan, days = now, 14
             self.files = {p: f for p, f in self.files.items() if f.active and now - f.active < 14 * 86400}
-        paths = {p for p, f in self.files.items() if f.active and now - f.active < CODEX_SILENT}
+        paths = {p for p, f in self.files.items() if f.active and now - f.active < SILENT}
         for back in range(-1, days):
             day = date.fromtimestamp(now) - timedelta(days=back)
             paths.update(self.root.glob(f"sessions/{day:%Y/%m/%d}/rollout-*.jsonl"))
@@ -218,7 +218,7 @@ class Codex:
             # Subagents and automatic reviews carry an object here; their parent is already listed.
             if not session or not isinstance(source, str) or not item.active:
                 continue
-            if item.turn == "task_started" and now - item.active < CODEX_SILENT:
+            if item.turn == "task_started" and now - item.active < SILENT:
                 state, since = "running", item.started
             elif item.turn == "task_complete" and source != "exec" and now - item.active < DONE_FOR:
                 state, since = "done", item.active
@@ -229,12 +229,12 @@ class Codex:
 
 
 class Antigravity:
-    QUERY = ("SELECT conversation_id, title, workspace_uris, source, last_modified_time, last_user_input_time "
+    QUERY = ("SELECT conversation_id, title, workspace_uris, source, last_modified_time, last_user_input_time, not_fully_idle "
              "FROM conversation_summaries WHERE last_modified_time > ? AND parent_conversation_id = ''")
 
     def rows(self, now):
         found = {}
-        since = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(now - DONE_FOR))
+        since = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(now - SILENT))
         for name in ("antigravity", "antigravity-cli"):
             path = Path.home() / ".gemini" / name / "conversation_summaries.db"
             if not path.is_file():
@@ -247,15 +247,16 @@ class Antigravity:
                     database.close()
             except sqlite3.Error:
                 continue
-            for session, title, cwd, source, modified, asked in items:
+            for session, title, cwd, source, modified, asked, busy in items:
                 # Go writes nanoseconds, which datetime rejects before Python 3.11.
                 modified, asked = (seconds(f"{str(v)[:19]}+00:00") for v in (modified, asked))
                 if clean(session) and modified and (session not in found or modified > found[session][0]):
                     headless = "CLI" in str(source) or (session in found and found[session][3])
-                    found[session] = modified, asked, clean(title) or untitled("Gemini", str(cwd).strip('[]"')), headless
-        for session, (modified, asked, title, headless) in found.items():
-            quiet = now - modified >= ANTIGRAVITY_QUIET
-            if quiet and headless:
+                    found[session] = modified, asked, clean(title) or untitled("Gemini", str(cwd).strip('[]"')), headless, busy
+        for session, (modified, asked, title, headless, busy) in found.items():
+            # A long command changes nothing for minutes, but the conversation stays marked as busy.
+            quiet = not busy and now - modified >= ANTIGRAVITY_QUIET
+            if quiet and (headless or now - modified >= DONE_FOR):
                 continue
             since = modified if quiet else (asked if asked and asked > now - 86400 * 7 else modified)
             yield row("antigravity", session, title, "stopped" if quiet else "running", since)
@@ -294,7 +295,7 @@ class Runs:
                 # When it was cut off is only known if we saw it alive before.
                 state, since = "lost", self.lost.setdefault(name, now if name in self.alive else started)
             if state != "failed":
-                self.hide(data, state == "running" or now - since < CODEX_SILENT)
+                self.hide(data, state == "running" or now - since < SILENT)
             if state == "running" or now - since < DONE_FOR:
                 yield {**row("run", name, clean(data.get("title")) or "", state, since), "by": clean(data.get("by")) or ""}
 

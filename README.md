@@ -29,7 +29,7 @@ A state is `running`, `waiting`, `done` or `stopped`, or for [reported runs](#re
 
 - Claude Code: busy, waiting for you and idle, from `~/.claude/sessions/*.json`.
 - Codex: turn starts and ends and the weekly limit, from session files. They do not record approval prompts, so a waiting turn still shows as running.
-- Antigravity: last activity, from its conversation index. After a quiet minute a conversation shows as stopped, which can mean finished or waiting for you.
+- Antigravity: last activity and whether something still runs, from its conversation index. With nothing running, a conversation shows as stopped after a quiet minute, which can mean finished or waiting for you.
 
 None of these formats is documented, so an update to a tool may break them.
 
