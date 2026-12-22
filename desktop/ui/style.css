@@ -39,7 +39,8 @@ h1 { font-size: 27px; line-height: 36px; font-weight: 600; margin: 8px 0 28px; w
 /* A pool that belongs to the row above. */
 #quota .sub span:first-child::before { content: ""; display: inline-block; width: 6px; height: 7px; margin: 0 5px 4px 1px; border: solid rgba(255, 255, 255, .5); border-width: 0 0 1px 1px; }
 .bar { position: relative; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .2); }
-.bar i { display: block; height: 100%; border-radius: 2px; background: #fff; }
-.bar.fast i { background: #ff9a4d; }
+.bar i { position: absolute; height: 100%; border-radius: 2px; background: #fff; }
+.bar .spare { background: #6fd39b; }
+.bar .fast { background: #ff9a4d; }
 /* How much of the week is left. */
 .bar b { position: absolute; top: -4px; width: 2px; height: 12px; margin-left: -1px; border-radius: 1px; background: #fff; box-shadow: 0 0 0 1.5px rgba(28, 34, 52, .75); }

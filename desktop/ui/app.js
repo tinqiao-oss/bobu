@@ -65,15 +65,21 @@ function until(seconds) {
   return `${Math.max(1, Math.round(seconds / 60))} 分`;
 }
 
-// The bar is the quota that is left, the tick is the time that is left. A bar that ends short
-// of its tick is being used up faster than the week passes.
+// White is the quota that is left, the tick is the time that is left. Quota beyond the tick is
+// spare (green); a gap before it was used up faster than the week passes (orange).
 function quotaRow(key, name, pool) {
-  const li = el('li', key === 'antigravity_claude' ? 'sub' : ''), bar = el('div', 'bar'), fill = el('i');
+  const li = el('li', key === 'antigravity_claude' ? 'sub' : ''), bar = el('div', 'bar');
   const rest = pool?.resets ? Math.max(0, pool.resets - Date.now() / 1000) : null;
-  const time = rest === null ? 0 : Math.min(100, rest / WEEK * 100);
-  fill.style.width = `${pool?.left ?? 0}%`;
-  if (pool && (pool.left < 3 || pool.left + 5 < time)) bar.classList.add('fast');
-  bar.append(fill);
+  const left = pool?.left ?? 0, time = rest === null ? left : Math.min(100, rest / WEEK * 100);
+  const part = (cls, from, to) => {
+    const i = el('i', cls);
+    i.style.left = `${from}%`;
+    i.style.width = `${to - from}%`;
+    bar.append(i);
+  };
+  part('', 0, Math.min(left, time));
+  if (left > time) part('spare', time, left);
+  if (left < time) part('fast', left, time);
   if (rest !== null) {
     const tick = el('b');
     tick.style.left = `${time}%`;
