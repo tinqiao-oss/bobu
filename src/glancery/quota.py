@@ -16,6 +16,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from . import __version__
 from .paths import state_dir
 from .store import atomic_json, read_json, reject_constant, seconds
 
@@ -236,7 +237,7 @@ def rpc(process):
                 return response["result"]
         raise ValueError("Incomplete reply")
 
-    send("initialize", 1, clientInfo={"name": "glancery", "version": "0.1.0"})
+    send("initialize", 1, clientInfo={"name": "glancery", "version": __version__})
     send("initialized")
     return understand(parse_codex, send("account/rateLimits/read", 2))
 

@@ -1,8 +1,17 @@
+import re
+from pathlib import Path
 from unittest.mock import patch
 
-from glancery import store
+from glancery import __version__, store
 from glancery.paths import state_dir
 from support import LocalCase
+
+
+class Version(LocalCase):
+    def test_both_parts_have_the_same(self):
+        for name in ("Cargo.toml", "Cargo.lock"):
+            text = (Path(__file__).parents[1] / "desktop" / name).read_text(encoding="utf-8")
+            self.assertEqual(re.search(r'name = "glancery-desktop"\nversion = "(.+)"', text)[1], __version__)
 
 
 class Storage(LocalCase):

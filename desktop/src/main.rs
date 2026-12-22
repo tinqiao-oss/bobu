@@ -264,7 +264,7 @@ fn main() {
             let menu = Menu::with_items(app, &[&start, &language, &reset, &quit])?;
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().expect("bundled icon").clone())
-                .tooltip("Glancery")
+                .tooltip(concat!("Glancery ", env!("CARGO_PKG_VERSION")))
                 .menu(&menu)
                 .on_menu_event(move |app, e| match e.id().as_ref() {
                     "start" => {

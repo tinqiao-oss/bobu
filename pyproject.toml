@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "glancery"
-version = "0.1.0"
+dynamic = ["version"]
 description = "See which local coding agents are waiting or running, and how much weekly quota is left"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -15,6 +15,9 @@ dependencies = []
 
 [project.scripts]
 glancery = "glancery.cli:main"
+
+[tool.hatch.version]
+path = "src/glancery/__init__.py"
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
