@@ -1,11 +1,14 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
-html, body { height: 100%; overflow: hidden; background: transparent; user-select: none; cursor: default; }
+html, body { height: 100%; overflow: hidden; background: transparent; user-select: none; cursor: grab; }
+.dragging { cursor: grabbing; }
 body { font-family: "Segoe UI Variable Display", "Noto Sans SC", "Microsoft YaHei UI", sans-serif; color: #fff; font-variant-numeric: tabular-nums; }
 ul { list-style: none; }
 .soft { color: #ccd1df; }
 #glass { position: absolute; inset: 0; width: 100%; height: 100%; }
-#island { position: absolute; top: 0; left: 50%; overflow: hidden; visibility: hidden; }
+#island { position: absolute; top: 50%; left: 50%; overflow: hidden; visibility: hidden; }
 #pill { position: absolute; inset: 0 0 auto; height: 44px; display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 15px; font-weight: 500; white-space: nowrap; }
+#pill-title:empty, #pill-time:empty { display: none; }
+#pill.calm .dot { background: #9fb4d8; }
 #pill-title { max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
 #pill-time { font-weight: 400; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: #ff8a3d; flex: none; }

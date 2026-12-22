@@ -1,6 +1,8 @@
 //! The few Win32 calls the island needs.
 use std::ptr::{null, null_mut};
+use crate::island::{Rect, Screen};
 use windows_sys::Win32::Foundation::*;
+use windows_sys::Win32::Graphics::Dwm::DwmFlush;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::HiDpi::*;
@@ -11,21 +13,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 #[derive(Clone, Copy)]
 pub struct Handle(pub HANDLE);
 unsafe impl Send for Handle {}
-
-#[derive(Clone, Copy)]
-pub struct Screen {
-    pub left: i32,
-    pub top: i32,
-    pub right: i32,
-    pub bottom: i32,
-    pub scale: f64,
-}
-
-impl Screen {
-    pub fn center_x(&self) -> i32 {
-        (self.left + self.right) / 2
-    }
-}
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
@@ -56,12 +43,17 @@ pub fn screen_at(x: i32, y: i32) -> Screen {
         let (mut dx, mut dy) = (96, 96);
         GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
         let r = info.rcMonitor;
-        Screen { left: r.left, top: r.top, right: r.right, bottom: r.bottom, scale: dx as f64 / 96.0 }
+        let beyond = |x, y| !MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL).is_null();
+        let (cx, cy) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+        // Test next to the cursor where it is on this screen: neighbours may cover only part of an edge.
+        let (px, py) = (if x >= r.left && x < r.right { x } else { cx }, if y >= r.top && y < r.bottom { y } else { cy });
+        Screen {
+            area: Rect { left: r.left as f64, top: r.top as f64, right: r.right as f64, bottom: r.bottom as f64 },
+            work_bottom: info.rcWork.bottom as f64,
+            scale: dx as f64 / 96.0,
+            shared: [beyond(px, r.top - 1), beyond(px, r.bottom), beyond(r.left - 1, py), beyond(r.right, py)],
+        }
     }
-}
-
-pub fn primary_screen() -> Screen {
-    screen_at(0, 0)
 }
 
 pub fn cursor() -> (i32, i32) {
@@ -104,8 +96,9 @@ pub fn fullscreen(s: &Screen, own: HWND) -> bool {
         }
         let mut r: RECT = std::mem::zeroed();
         GetWindowRect(w, &mut r);
+        let a = s.area;
         let caption = GetWindowLongPtrW(w, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION;
-        !caption && r.left <= s.left && r.top <= s.top && r.right >= s.right && r.bottom >= s.bottom
+        !caption && r.left as f64 <= a.left && r.top as f64 <= a.top && r.right as f64 >= a.right && r.bottom as f64 >= a.bottom
     }
 }
 
@@ -130,10 +123,24 @@ pub fn click_through(hwnd: HWND, on: bool) {
     }
 }
 
-pub fn show(hwnd: HWND, s: &Screen, size: (f64, f64)) {
-    let (w, h) = ((size.0 * s.scale) as i32, (size.1 * s.scale) as i32);
+/// Is the island the topmost window at this point?
+pub fn hits(hwnd: HWND, x: i32, y: i32) -> bool {
+    unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) == hwnd }
+}
+
+/// Centre the window on a point and show it without activating it.
+pub fn show(hwnd: HWND, center: (f64, f64), size: (f64, f64), scale: f64) {
+    let (w, h) = (size.0 * scale, size.1 * scale);
+    let (x, y) = (center.0 - w / 2.0, center.1 - h / 2.0);
     unsafe {
-        SetWindowPos(hwnd, HWND_TOPMOST, s.center_x() - w / 2, s.top, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        SetWindowPos(hwnd, HWND_TOPMOST, x.round() as i32, y.round() as i32, w.round() as i32, h.round() as i32, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+}
+
+/// Wait for the next screen refresh, for smooth movement.
+pub fn next_frame() {
+    if unsafe { DwmFlush() } != 0 {
+        std::thread::sleep(std::time::Duration::from_millis(8));
     }
 }
 

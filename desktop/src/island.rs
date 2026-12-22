@@ -1,0 +1,523 @@
+//! Where the island sits and when it opens, closes and moves. No system calls, so every
+//! gesture can be tested with a made-up cursor.
+use std::time::{Duration, Instant};
+
+/// Logical size of the open panel; the window adds `MARGIN` on every side for the shadow.
+pub const PANEL: (f64, f64) = (580.0, 196.0);
+pub const MARGIN: f64 = 70.0;
+/// Distance between the glass and the screen edge it is attached to.
+const GAP: f64 = 14.0;
+/// Dropped closer than this to an edge, the island attaches to it.
+const SNAP: f64 = 90.0;
+/// A border between two screens does not stop the cursor, so it gets a wider trigger strip.
+const SHARED_BAND: f64 = 8.0;
+const DRAG_START: f64 = 6.0;
+
+const PUSH_DWELL: Duration = Duration::from_millis(160);
+/// The bottom edge is next to the taskbar, where the cursor often rests for a moment.
+const PUSH_DWELL_BOTTOM: Duration = Duration::from_millis(400);
+const PILL_DWELL: Duration = Duration::from_millis(260);
+const LEAVE_DELAY: Duration = Duration::from_millis(450);
+/// Opened by shortcut and never touched: close by itself.
+const UNTOUCHED: Duration = Duration::from_secs(8);
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Edge {
+    Top,
+    Bottom,
+    Left,
+    Right,
+    Free,
+}
+
+impl Edge {
+    pub const ALL: [(Edge, &'static str); 5] =
+        [(Edge::Top, "top"), (Edge::Bottom, "bottom"), (Edge::Left, "left"), (Edge::Right, "right"), (Edge::Free, "free")];
+
+    pub fn name(self) -> &'static str {
+        Self::ALL.iter().find(|e| e.0 == self).unwrap().1
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Rect {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+}
+
+impl Rect {
+    fn around(c: (f64, f64), size: (f64, f64), scale: f64) -> Rect {
+        let (w, h) = (size.0 * scale / 2.0, size.1 * scale / 2.0);
+        Rect { left: c.0 - w, top: c.1 - h, right: c.0 + w, bottom: c.1 + h }
+    }
+
+    fn has(&self, p: (f64, f64)) -> bool {
+        p.0 >= self.left && p.0 <= self.right && p.1 >= self.top && p.1 <= self.bottom
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Screen {
+    pub area: Rect,
+    /// Bottom of the area above the taskbar.
+    pub work_bottom: f64,
+    pub scale: f64,
+    /// Does another screen continue behind this edge: top, bottom, left, right.
+    pub shared: [bool; 4],
+}
+
+/// Attached edge plus the panel centre as a fraction of the screen.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Place {
+    pub edge: Edge,
+    pub x: f64,
+    pub y: f64,
+}
+
+impl Default for Place {
+    fn default() -> Self {
+        Place { edge: Edge::Top, x: 0.5, y: 0.0 }
+    }
+}
+
+impl Place {
+    /// Decide where a panel centred at `c` ends up when it is let go.
+    fn dropped(c: (f64, f64), s: &Screen) -> Place {
+        let p = Rect::around(c, PANEL, s.scale);
+        let gaps = [
+            (p.top - s.area.top, Edge::Top),
+            (s.work_bottom - p.bottom, Edge::Bottom),
+            (p.left - s.area.left, Edge::Left),
+            (s.area.right - p.right, Edge::Right),
+        ];
+        let near = gaps.into_iter().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        Place {
+            edge: if near.0 <= SNAP * s.scale { near.1 } else { Edge::Free },
+            x: ((c.0 - s.area.left) / (s.area.right - s.area.left)).clamp(0.0, 1.0),
+            y: ((c.1 - s.area.top) / (s.area.bottom - s.area.top)).clamp(0.0, 1.0),
+        }
+    }
+
+    /// Panel centre in screen pixels; the whole panel always fits on the screen.
+    fn center(&self, s: &Screen) -> (f64, f64) {
+        let (w, h) = ((PANEL.0 / 2.0 + GAP) * s.scale, (PANEL.1 / 2.0 + GAP) * s.scale);
+        let (x0, y0) = (s.area.left + w, s.area.top + h);
+        let (x1, y1) = ((s.area.right - w).max(x0), (s.work_bottom - h).max(y0));
+        let x = (s.area.left + self.x * (s.area.right - s.area.left)).clamp(x0, x1);
+        let y = (s.area.top + self.y * (s.area.bottom - s.area.top)).clamp(y0, y1);
+        match self.edge {
+            Edge::Top => (x, y0),
+            Edge::Bottom => (x, y1),
+            Edge::Left => (x0, y),
+            Edge::Right => (x1, y),
+            Edge::Free => (x, y),
+        }
+    }
+
+    pub fn pill(&self, waiting: bool) -> (f64, f64) {
+        match self.edge {
+            Edge::Left | Edge::Right => (98.0, 44.0),
+            _ if waiting => (238.0, 44.0),
+            _ => (150.0, 44.0),
+        }
+    }
+
+    fn pill_rect(&self, s: &Screen, waiting: bool) -> Rect {
+        let (c, size) = (self.center(s), self.pill(waiting));
+        let (dx, dy) = ((PANEL.0 - size.0) / 2.0 * s.scale, (PANEL.1 - size.1) / 2.0 * s.scale);
+        let c = match self.edge {
+            Edge::Top => (c.0, c.1 - dy),
+            Edge::Bottom => (c.0, c.1 + dy),
+            Edge::Left => (c.0 - dx, c.1),
+            Edge::Right => (c.0 + dx, c.1),
+            Edge::Free => c,
+        };
+        Rect::around(c, size, s.scale)
+    }
+
+    /// The panel plus the strip between it and its edge.
+    fn hover_rect(&self, s: &Screen) -> Rect {
+        let mut r = Rect::around(self.center(s), PANEL, s.scale);
+        match self.edge {
+            Edge::Top => r.top = s.area.top,
+            Edge::Bottom => r.bottom = s.area.bottom,
+            Edge::Left => r.left = s.area.left,
+            Edge::Right => r.right = s.area.right,
+            Edge::Free => {}
+        }
+        r
+    }
+
+    fn pushed(&self, s: &Screen, p: (f64, f64)) -> bool {
+        let r = self.hover_rect(s);
+        let band = |i: usize| if s.shared[i] { SHARED_BAND * s.scale } else { 0.0 };
+        r.has(p)
+            && match self.edge {
+                Edge::Top => p.1 <= s.area.top + band(0),
+                Edge::Bottom => p.1 >= s.area.bottom - 1.0 - band(1),
+                Edge::Left => p.0 <= s.area.left + band(2),
+                Edge::Right => p.0 >= s.area.right - 1.0 - band(3),
+                Edge::Free => false,
+            }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum View {
+    Hidden,
+    Pill,
+    Open,
+}
+
+/// What the outside world looks like at one moment.
+#[derive(Clone, Copy)]
+pub struct Input {
+    pub cursor: (f64, f64),
+    /// The screen under the cursor, and whether a full-screen window covers it.
+    pub here: Screen,
+    pub here_covered: bool,
+    pub home_covered: bool,
+    pub button: bool,
+    /// The topmost window under the cursor is the island.
+    pub on_island: bool,
+    pub toggled: bool,
+    pub waiting: bool,
+}
+
+enum Motion {
+    Rest,
+    /// Button went down on the panel here; not a drag until the cursor moves.
+    Pressed((f64, f64)),
+    /// Cursor position relative to the panel centre, in logical pixels.
+    Dragging((f64, f64)),
+    Settling { from: (f64, f64), since: Instant },
+}
+
+pub struct Island {
+    pub view: View,
+    pub place: Place,
+    pub screen: Screen,
+    /// Panel centre in screen pixels.
+    pub center: (f64, f64),
+    motion: Motion,
+    dwell: Option<Instant>,
+    left: Option<Instant>,
+    entered: bool,
+    opened: Instant,
+    was_down: bool,
+}
+
+impl Island {
+    pub fn new(place: Place, screen: Screen, now: Instant) -> Island {
+        Island {
+            view: View::Hidden,
+            place,
+            screen,
+            center: place.center(&screen),
+            motion: Motion::Rest,
+            dwell: None,
+            left: None,
+            entered: false,
+            opened: now,
+            was_down: false,
+        }
+    }
+
+    pub fn dragging(&self) -> bool {
+        matches!(self.motion, Motion::Dragging(_))
+    }
+
+    /// Being dragged or gliding to its place.
+    pub fn moving(&self) -> bool {
+        matches!(self.motion, Motion::Dragging(_) | Motion::Settling { .. })
+    }
+
+    pub fn move_to(&mut self, place: Place, screen: Screen) {
+        self.place = place;
+        self.screen = screen;
+        self.center = place.center(&screen);
+        self.motion = Motion::Rest;
+    }
+
+    /// Returns true when the island was just dropped at a new place.
+    pub fn step(&mut self, now: Instant, i: &Input) -> bool {
+        let pressed = i.button && !self.was_down;
+        self.was_down = i.button;
+        if self.view != View::Open {
+            self.step_closed(now, i);
+            return false;
+        }
+        match self.motion {
+            Motion::Dragging(grab) => {
+                let s = i.here.scale;
+                self.screen = i.here;
+                self.center = (i.cursor.0 - grab.0 * s, i.cursor.1 - grab.1 * s);
+                if i.button {
+                    return false;
+                }
+                self.place = Place::dropped(self.center, &i.here);
+                self.motion = Motion::Settling { from: self.center, since: now };
+                (self.left, self.entered) = (None, true);
+                return true;
+            }
+            Motion::Settling { from, since } => {
+                let to = self.place.center(&self.screen);
+                let t = (now - since).as_secs_f64() * 20.0;
+                let k = (1.0 + t) * (-t).exp();
+                self.center = (to.0 + (from.0 - to.0) * k, to.1 + (from.1 - to.1) * k);
+                if (from.0 - to.0).hypot(from.1 - to.1) * k < 0.5 {
+                    self.center = to;
+                    self.motion = Motion::Rest;
+                }
+                return false;
+            }
+            Motion::Pressed(at) => {
+                if !i.button {
+                    self.motion = Motion::Rest;
+                } else if (i.cursor.0 - at.0).hypot(i.cursor.1 - at.1) >= DRAG_START * self.screen.scale {
+                    let s = self.screen.scale;
+                    self.motion = Motion::Dragging(((at.0 - self.center.0) / s, (at.1 - self.center.1) / s));
+                }
+                return false;
+            }
+            Motion::Rest => {}
+        }
+
+        if pressed && i.on_island && Rect::around(self.center, PANEL, self.screen.scale).has(i.cursor) {
+            self.motion = Motion::Pressed(i.cursor);
+            return false;
+        }
+        let mut close = i.toggled;
+        if self.place.hover_rect(&self.screen).has(i.cursor) {
+            self.entered = true;
+            self.left = None;
+        } else if self.entered {
+            close |= now - *self.left.get_or_insert(now) >= LEAVE_DELAY && !i.button;
+        } else {
+            close |= now - self.opened >= UNTOUCHED;
+        }
+        if close {
+            self.dwell = None;
+            self.view = self.resting(i);
+        }
+        false
+    }
+
+    fn resting(&self, i: &Input) -> View {
+        // Away from the edges there is nothing to push, so the pill has to stay visible.
+        if (i.waiting || self.place.edge == Edge::Free) && !i.home_covered {
+            View::Pill
+        } else {
+            View::Hidden
+        }
+    }
+
+    fn step_closed(&mut self, now: Instant, i: &Input) {
+        let pushing = self.place.pushed(&i.here, i.cursor);
+        let on_pill = self.view == View::Pill && self.place.pill_rect(&self.screen, i.waiting).has(i.cursor);
+        let need = match (pushing, self.place.edge) {
+            (true, Edge::Bottom) => PUSH_DWELL_BOTTOM,
+            (true, _) => PUSH_DWELL,
+            _ => PILL_DWELL,
+        };
+        // Dragging something else to the edge must not open the island.
+        let mut open = i.toggled;
+        if (pushing || on_pill) && !i.button && !i.here_covered {
+            open |= now - *self.dwell.get_or_insert(now) >= need;
+        } else {
+            self.dwell = None;
+        }
+        if open {
+            if self.place.edge != Edge::Free {
+                self.screen = i.here;
+            }
+            self.center = self.place.center(&self.screen);
+            self.motion = Motion::Rest;
+            self.view = View::Open;
+            (self.dwell, self.left, self.entered, self.opened) = (None, None, false, now);
+        } else {
+            self.view = self.resting(i);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn screen(left: f64, w: f64, h: f64, scale: f64, shared: [bool; 4]) -> Screen {
+        let area = Rect { left, top: 0.0, right: left + w, bottom: h };
+        Screen { area, work_bottom: h - 48.0 * scale, scale, shared }
+    }
+
+    /// Two screens side by side, like a desk with a wide main screen on the left.
+    struct Desk {
+        isl: Island,
+        now: Instant,
+        input: Input,
+        screens: [Screen; 2],
+        dropped: usize,
+    }
+
+    impl Desk {
+        fn new(waiting: bool) -> Desk {
+            let a = screen(0.0, 5120.0, 1440.0, 1.0, [false, false, false, true]);
+            let b = screen(5120.0, 2560.0, 1440.0, 1.5, [false, false, true, false]);
+            let now = Instant::now();
+            let input = Input {
+                cursor: (900.0, 700.0), here: a, here_covered: false, home_covered: false,
+                button: false, on_island: false, toggled: false, waiting,
+            };
+            let mut d = Desk { isl: Island::new(Place::default(), a, now), now, input, screens: [a, b], dropped: 0 };
+            d.wait(50);
+            d
+        }
+
+        fn wait(&mut self, ms: u64) {
+            for _ in 0..ms.div_ceil(10) {
+                self.now += Duration::from_millis(10);
+                let i = &mut self.input;
+                i.here = self.screens[(i.cursor.0 >= 5120.0) as usize];
+                i.on_island = self.isl.view == View::Open
+                    && Rect::around(self.isl.center, PANEL, self.isl.screen.scale).has(i.cursor);
+                self.dropped += self.isl.step(self.now, i) as usize;
+                self.input.toggled = false;
+            }
+        }
+
+        fn at(&mut self, x: f64, y: f64, ms: u64) -> View {
+            self.input.cursor = (x, y);
+            self.wait(ms);
+            self.isl.view
+        }
+
+        fn toggle(&mut self) {
+            self.input.toggled = true;
+            self.wait(10);
+        }
+
+        /// Open, grab the middle of the panel and let go with its centre at (x, y).
+        fn drag(&mut self, x: f64, y: f64) {
+            if self.isl.view != View::Open {
+                self.toggle();
+            }
+            let c = self.isl.center;
+            self.at(c.0, c.1, 30);
+            self.input.button = true;
+            self.wait(20);
+            self.at((c.0 + x) / 2.0, (c.1 + y) / 2.0, 30);
+            self.at(x, y, 30);
+            assert!(self.isl.dragging());
+            self.input.button = false;
+            self.wait(600);
+            assert!(!self.isl.moving());
+        }
+    }
+
+    #[test]
+    fn push_needs_a_dwell_and_leaving_closes() {
+        let mut d = Desk::new(false);
+        assert_eq!(d.at(2560.0, 0.0, 100), View::Hidden);
+        assert_eq!(d.at(2560.0, 40.0, 300), View::Hidden);
+        assert_eq!(d.at(2560.0, 0.0, 250), View::Open);
+        assert_eq!(d.at(2560.0, 150.0, 2000), View::Open);
+        assert_eq!(d.at(2560.0, 600.0, 300), View::Open);
+        assert_eq!(d.at(2560.0, 600.0, 300), View::Hidden);
+    }
+
+    #[test]
+    fn other_drags_and_full_screen_do_not_open_it() {
+        let mut d = Desk::new(false);
+        d.input.button = true;
+        assert_eq!(d.at(2560.0, 0.0, 500), View::Hidden);
+        d.input.button = false;
+        d.input.here_covered = true;
+        assert_eq!(d.at(2560.0, 0.0, 500), View::Hidden);
+        d.input.waiting = true;
+        d.input.home_covered = true;
+        assert_eq!(d.at(900.0, 700.0, 50), View::Hidden);
+    }
+
+    #[test]
+    fn shortcut_toggles_and_an_ignored_panel_closes() {
+        let mut d = Desk::new(true);
+        assert_eq!(d.isl.view, View::Pill);
+        d.toggle();
+        assert_eq!(d.isl.view, View::Open);
+        d.toggle();
+        assert_eq!(d.isl.view, View::Pill);
+        d.toggle();
+        d.wait(8100);
+        assert_eq!(d.isl.view, View::Pill);
+    }
+
+    #[test]
+    fn a_click_does_not_move_it() {
+        let mut d = Desk::new(false);
+        d.toggle();
+        let c = d.isl.center;
+        d.at(c.0, c.1, 30);
+        d.input.button = true;
+        d.at(c.0 + 3.0, c.1, 200);
+        d.input.button = false;
+        d.wait(50);
+        assert_eq!((d.isl.center, d.dropped, d.isl.view), (c, 0, View::Open));
+    }
+
+    #[test]
+    fn dropped_near_each_edge_it_attaches_and_opens_from_there() {
+        // Drop point, edge, resting centre, then where to push.
+        for (x, y, edge, center, push) in [
+            (330.0, 700.0, Edge::Left, (304.0, 700.0), (0.0, 720.0)),
+            (4800.0, 700.0, Edge::Right, (4816.0, 700.0), (5115.0, 720.0)),
+            (1500.0, 1250.0, Edge::Bottom, (1500.0, 1280.0), (1500.0, 1439.0)),
+            (1500.0, 130.0, Edge::Top, (1500.0, 112.0), (1500.0, 0.0)),
+        ] {
+            let mut d = Desk::new(false);
+            d.drag(x, y);
+            assert_eq!((d.isl.place.edge, d.isl.center, d.dropped), (edge, center, 1));
+            assert_eq!(d.at(2600.0, 600.0, 600), View::Hidden, "{edge:?}");
+            assert_eq!(d.at(push.0, push.1, 500), View::Open, "{edge:?}");
+            assert_eq!(d.isl.center, center);
+        }
+    }
+
+    #[test]
+    fn dropped_in_the_middle_it_floats_as_a_pill() {
+        let mut d = Desk::new(false);
+        d.drag(2000.0, 700.0);
+        assert_eq!((d.isl.place.edge, d.isl.center), (Edge::Free, (2000.0, 700.0)));
+        assert_eq!(d.at(900.0, 100.0, 600), View::Pill);
+        assert_eq!(d.at(2560.0, 0.0, 600), View::Pill);
+        assert_eq!(d.at(2000.0, 700.0, 400), View::Open);
+    }
+
+    #[test]
+    fn it_can_move_to_a_screen_with_another_scale() {
+        let mut d = Desk::new(true);
+        d.drag(7200.0, 700.0);
+        assert_eq!(d.isl.place.edge, Edge::Right);
+        assert_eq!(d.isl.screen, d.screens[1]);
+        assert_eq!(d.isl.center.0, 7680.0 - (290.0 + 14.0) * 1.5);
+        assert_eq!(d.at(900.0, 700.0, 600), View::Pill);
+    }
+
+    #[test]
+    fn crossing_a_shared_border_does_not_open_it() {
+        let mut d = Desk::new(false);
+        d.drag(4800.0, 700.0);
+        d.at(3000.0, 200.0, 600);
+        assert_eq!(d.at(5116.0, 700.0, 80), View::Hidden);
+        assert_eq!(d.at(5300.0, 700.0, 500), View::Hidden);
+    }
+
+    #[test]
+    fn the_panel_stays_on_the_screen_in_a_corner() {
+        let mut d = Desk::new(false);
+        d.drag(100.0, 1400.0);
+        let r = Rect::around(d.isl.center, PANEL, 1.0);
+        assert!(r.left >= 0.0 && r.bottom <= d.screens[0].work_bottom, "{r:?}");
+    }
+}

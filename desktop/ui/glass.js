@@ -9,7 +9,8 @@ precision highp float;
 uniform sampler2D tex;
 uniform vec2 size;      // window, CSS px
 uniform vec4 box;       // centre x, centre y, half w, half h
-uniform float radius, dpr, live;
+uniform vec4 bounds;    // part of the window that is on the screen
+uniform float radius, dpr, live, seen, fade;
 out vec4 color;
 
 float sd(vec2 p, vec2 b, float r) {
@@ -21,8 +22,8 @@ vec3 blur(vec2 at, float spread, float lod) {
   for (int i = 0; i < 24; i++) {
     float f = (float(i) + .5) / 24., a = float(i) * 2.39996;
     float w = exp(-2. * f);
-    vec2 uv = (at + sqrt(f) * spread * vec2(cos(a), sin(a))) / size;
-    sum += w * textureLod(tex, clamp(uv, .002, .998), lod).rgb; total += w;
+    vec2 uv = clamp(at + sqrt(f) * spread * vec2(cos(a), sin(a)), bounds.xy + 2., bounds.zw - 2.) / size;
+    sum += w * textureLod(tex, uv, lod).rgb; total += w;
   }
   return sum / total;
 }
@@ -35,7 +36,7 @@ void main() {
   float dropped = sd(p - vec2(0., 12.), box.zw, radius);
   float shadow = .42 / (1. + exp(dropped / 11.)) * (1. - smoothstep(30., 62., dropped));
   shadow += .16 * exp(-max(d, 0.) / 4.);
-  shadow *= smoothstep(0., 24., box.y + box.w);
+  shadow *= seen;
 
   vec3 c = vec3(0.);
   if (inside > 0.) {
@@ -66,7 +67,7 @@ void main() {
     c += t * t * t * (.05 + .13 * max(facing, 0.) + .1 * max(-facing, 0.));
   }
   float a = inside + shadow * (1. - inside);
-  color = vec4(min(c, 1.) * inside, a);
+  color = vec4(min(c, 1.) * inside, a) * fade;
 }`;
 
 export function createGlass(canvas) {
@@ -91,7 +92,7 @@ export function createGlass(canvas) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  const u = Object.fromEntries(['size', 'box', 'radius', 'dpr', 'live'].map((k) => [k, gl.getUniformLocation(prog, k)]));
+  const u = Object.fromEntries(['size', 'box', 'bounds', 'radius', 'dpr', 'live', 'seen', 'fade'].map((k) => [k, gl.getUniformLocation(prog, k)]));
   let live = 0;
   let before = null;
 
@@ -111,13 +112,18 @@ export function createGlass(canvas) {
       live = 1;
       return true;
     },
-    draw({ w, h, y, r }) {
+    draw({ w, h, x, y, r, seen }, bounds, fades) {
       const W = innerWidth, H = innerHeight, dpr = devicePixelRatio;
       const cw = Math.round(W * dpr), ch = Math.round(H * dpr);
       if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
       gl.viewport(0, 0, cw, ch);
       gl.uniform2f(u.size, W, H);
-      gl.uniform4f(u.box, W / 2, y + h / 2, w / 2, h / 2);
+      gl.uniform4f(u.box, W / 2 + x, H / 2 + y, w / 2, h / 2);
+      const [l, t, rt, b] = bounds ?? [0, 0, W, H];
+      gl.uniform4f(u.bounds, Math.max(l, 0), Math.max(t, 0), Math.min(rt, W), Math.min(b, H));
+      const s = Math.min(1, Math.max(0, seen));
+      gl.uniform1f(u.seen, s);
+      gl.uniform1f(u.fade, fades ? s : 1);
       gl.uniform1f(u.radius, Math.min(r, h / 2));
       gl.uniform1f(u.dpr, dpr);
       gl.uniform1f(u.live, live);
