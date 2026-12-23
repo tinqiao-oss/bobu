@@ -5,12 +5,14 @@
 mod feed;
 mod island;
 mod settings;
+mod sound;
 mod win;
 
 use feed::Feed;
 use island::{Edge, Input, Island, Place, View, MARGIN, PANEL};
 use serde_json::{json, Value};
 use settings::{Settings, AGENTS, CHOICES, THEME};
+use sound::Sounds;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -214,6 +216,7 @@ fn run_loop(app: AppHandle, hwnd: win::Handle, toggle: win::Handle) {
     let mut shown_at = ((f64::NAN, f64::NAN), 0.0);
     let mut through = true;
     let mut zoom = 1.0;
+    let mut sounds = Sounds::default();
     let quit = win::quit_event();
 
     loop {
@@ -235,6 +238,10 @@ fn run_loop(app: AppHandle, hwnd: win::Handle, toggle: win::Handle) {
         let (x, y) = win::cursor();
         let here = win::screen_at(x, y, size);
         let data = shared.feed.latest();
+        let due = data.as_ref().and_then(|d| sounds.step(now, d, &settings.hidden));
+        if let Some(sound) = due.filter(|s| settings.plays(*s) && !win::fullscreen_in_front(hwnd)) {
+            win::play(sound.wav());
+        }
         isl.pill = (shared.pill[0].load(Relaxed) as f64, shared.pill[1].load(Relaxed) as f64);
         if shared.reset.swap(false, Relaxed) {
             home = (0, 0);

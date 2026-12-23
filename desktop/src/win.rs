@@ -5,6 +5,7 @@ use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Dwm::DwmFlush;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::Globalization::*;
+use windows_sys::Win32::Media::Audio::*;
 use windows_sys::Win32::System::Registry::*;
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::HiDpi::*;
@@ -175,6 +176,18 @@ pub fn fullscreen(s: &Screen, own: HWND) -> bool {
         let caption = GetWindowLongPtrW(w, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION;
         !caption && r.left as f64 <= a.left && r.top as f64 <= a.top && r.right as f64 >= a.right && r.bottom as f64 >= a.bottom
     }
+}
+
+/// Does the window in front cover the screen it is on?
+pub fn fullscreen_in_front(own: HWND) -> bool {
+    let mut r: RECT = unsafe { std::mem::zeroed() };
+    unsafe { GetWindowRect(GetForegroundWindow(), &mut r) };
+    fullscreen(&screen_at((r.left + r.right) / 2, (r.top + r.bottom) / 2, (1.0, 0.0)), own)
+}
+
+/// Returns at once. Windows reads the sound while it plays, so it has to stay in memory.
+pub fn play(wav: &'static [u8]) {
+    unsafe { PlaySoundW(wav.as_ptr().cast(), null_mut(), SND_MEMORY | SND_ASYNC | SND_NODEFAULT) };
 }
 
 pub fn prepare(hwnd: HWND) {

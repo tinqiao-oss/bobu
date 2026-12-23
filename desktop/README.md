@@ -29,6 +29,7 @@ an agent's state or quota can no longer be read, usually because an update chang
 - Closed, it is a small pill with one logo each for Claude, Codex, Antigravity and Grok, stacked on the left and right edges. Clicks go through it.
   Work of others, such as MiniMax, has a dot instead of a logo.
   - The logo is bright while that agent works, with a number when several of its conversations do. Otherwise it is grey.
+    It springs up once when the agent begins.
   - Small logos with a number next to an agent are the subagents it is running, by who does the work.
   - The ring or bar is the weekly quota left. Without one, as with an API key or Grok before version 2, there is none.
   - A dot shows that it waits for you (orange), or for ten minutes that it finished (green), that a
@@ -51,14 +52,20 @@ They are all in the menu, take effect at once and are kept in `%APPDATA%\dev.bob
 - **Agents**: one that is switched off is not shown, and its quota is not asked for.
 - **Show**: always, or only while something runs, waits for you or has just finished. In between, the shortcut
   or starting Bobu again opens it.
+- **Sounds**: off at first. One is for when you are needed: an agent waits for you, or a reported run has failed or was
+  cut off. A softer one, if you want it too, is for a finished task that took a minute or more. Nothing sounds when work begins, for a
+  subagent, or while a full-screen window is in front, and what happens within a few seconds makes one sound. Bobu has its own
+  slider in the volume mixer of Windows, but does not know about "do not disturb". Codex does not record that it waits for
+  approval, so there is no sound for that.
 - **Shortcut**: `Ctrl+Alt+G`, `Ctrl+Alt+B`, `Ctrl+Shift+Alt+B` or none. A yellow line in the panel tells when another
   program has it. VS Code uses `Ctrl+Alt+B` for its secondary side bar.
 - Start with Windows, and English or Chinese. At first it is Chinese if the display language or the region of Windows is.
 
-Nothing moves while it is closed, so that it costs next to nothing, and nothing is read from the screen.
+Apart from a logo that springs up, nothing moves while it is closed, so that it costs next to nothing, and nothing is read from the screen.
 
 The logos belong to Anthropic, OpenAI and Google and only name their products. The files come from
-[lobehub/lobe-icons](https://github.com/lobehub/lobe-icons) (MIT).
+[lobehub/lobe-icons](https://github.com/lobehub/lobe-icons) (MIT). The sounds are `notification-success-warm` and
+`notification-alert-clear` from [SFX Kit by Wyzowl](https://github.com/wyzowl/sfx-kit) (CC0), at another volume.
 
 ```
 cargo build --release

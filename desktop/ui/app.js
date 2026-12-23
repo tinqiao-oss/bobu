@@ -49,6 +49,9 @@ let last = 0;
 let ticking = false;
 let shown = null;
 let fitted = {};
+// An agent that begins to work lights up, once: when that was, and since when the others are at rest.
+// Who was away for less than this has only flickered.
+const lit = {}, rest = {}, LIGHT = 550, FLICKER = 2000;
 // Quotas that were read. One whose week has just ended has no value until it is read again.
 const known = new Set();
 
@@ -200,12 +203,28 @@ function percent(pool) {
   return n;
 }
 
+// Remembers when an agent begins to work.
+function light(agent, running, at) {
+  if (!running) rest[agent] ??= at;
+  else {
+    // At the start nobody knows how long it has been working.
+    if (at - rest[agent] >= FLICKER) lit[agent] = at;
+    delete rest[agent];
+  }
+}
+
 // One agent in the pill, followed by the subagents it runs. Its logo is bright while it works, with a
 // number if several of its sessions do. The dot is its most urgent other state.
 function badge(agent, rows, pool) {
   const on = rows.filter((r) => r.state === 'running').length, subs = chips(rows);
   const unit = el('div', subs.length ? 'unit busy' : 'unit'), box = el('div', on ? 'agent on' : 'agent');
   box.append(logo(agent));
+  const age = performance.now() - lit[agent];
+  if (on && age < LIGHT) {
+    box.classList.add('lit');
+    // Every update builds new elements; this keeps the movement where it was.
+    box.style.setProperty('--age', `${-age}ms`);
+  }
   // Without a weekly quota there is none to draw.
   if (known.has(agent)) box.append(el('span', 'num', pool ? `${Math.round(pool.left)}` : '—'), meter(pool, style.rings[0]));
   if (on > 1) box.append(el('b', 'count', `${on}`));
@@ -254,6 +273,7 @@ function render({ edge, data, lang, hidden, taken }) {
   const mine = used.length ? used : agents;
   for (const key of Object.keys(data?.quota ?? {})) known.add(key);
   const running = rows.filter((r) => r.state === 'running');
+  if (data) for (const k of agents) light(k, running.some((r) => agentOf(r) === k), performance.now());
   const top = rows.find((r) => r.state !== 'running');
   const state = top?.state ?? 'calm';
 

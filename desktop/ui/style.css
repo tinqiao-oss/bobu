@@ -21,7 +21,8 @@
   --ground: linear-gradient(#f3f4f6, #dfe1e5); --cut: #e9ebee; --soft: #5f626a;
   --lift: inset 0 1px 0 #fff, 0 0 0 1px rgba(0, 0, 0, .15), 0 10px 26px rgba(24, 28, 44, .2);
 }
-[data-look="notch"] { --ground: #000; --cut: #000; --on-ink: #000; --lift: none; }
+/* Half a pixel more, or light comes through at the edge of the screen and at the ears when it is scaled. */
+[data-look="notch"] { --ground: #000; --cut: #000; --on-ink: #000; --lift: 0 0 0 .5px #000; }
 [data-look="discs"] { --ground: #26272b; --cut: #26272b; --on-ink: #26272b; --lift: 0 0 0 1px rgba(255, 255, 255, .1), 0 8px 22px rgba(0, 0, 0, .36); }
 [data-look="discs"][data-theme="light"] { --ground: #fff; --cut: #fff; --on-ink: #fff; --lift: 0 0 0 1px rgba(29, 29, 31, .06), 0 1px 3px rgba(24, 28, 44, .14), 0 8px 22px rgba(24, 28, 44, .16); }
 
@@ -74,6 +75,13 @@ ul { list-style: none; }
 /* Bright while the agent works. */
 .agent img { position: absolute; inset: 6px; width: 16px; height: 16px; filter: var(--invert, ) grayscale(1) brightness(var(--dim)); opacity: .45; }
 .agent.on img { filter: var(--invert, none); opacity: 1; }
+/* It begins to work: the logo springs up in its colours, once. */
+.agent.lit img { animation: light .55s var(--age) backwards; }
+@keyframes light {
+  from { scale: .55; opacity: .45; filter: var(--invert, ) grayscale(1) brightness(var(--dim)); animation-timing-function: cubic-bezier(.2, .7, .3, 1); }
+  45% { scale: 1.28; opacity: 1; filter: var(--invert, ) grayscale(0) brightness(1); animation-timing-function: ease-in-out; }
+  72% { scale: .95; animation-timing-function: ease-in-out; }
+}
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--waiting); flex: none; }
 .agent .dot { position: absolute; right: -2px; bottom: -2px; width: 9px; height: 9px; box-shadow: 0 0 0 2px var(--cut); }
 .dot.done { background: var(--spare); }
@@ -127,7 +135,7 @@ h1 { font-size: 27px; line-height: 36px; font-weight: 600; margin: 8px 0 28px; w
 /* Slow at both ends. */
 @keyframes breathe { 25% { scale: .97; } 50% { scale: .89; } 75% { scale: .81; } to { scale: .78; } }
 @keyframes float { from { translate: 0 1.5px; } 25% { translate: 0 1px; } 50% { translate: 0 -.25px; } 75% { translate: 0 -1.5px; } to { translate: 0 -2px; } }
-@media (prefers-reduced-motion: reduce) { .open .live { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .open .live, .agent.lit img { animation: none !important; } }
 
 /* The quotas, one under the other. Every bar begins and ends at the same place. */
 .heads { display: flex; justify-content: space-between; }

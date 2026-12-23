@@ -1,5 +1,6 @@
 //! What the menu can change. It is kept in settings.json.
 use crate::island::GAP;
+use crate::sound::Sound;
 use serde_json::{json, Value};
 
 /// In English and in Chinese.
@@ -18,8 +19,9 @@ const LOOK: usize = 0;
 pub const THEME: usize = 1;
 const SIZE: usize = 2;
 const SHOW: usize = 3;
-const SHORTCUT: usize = 4;
-pub const CHOICES: [Choice; 5] = [
+const SOUND: usize = 4;
+const SHORTCUT: usize = 5;
+pub const CHOICES: [Choice; 6] = [
     Choice {
         key: "look",
         title: Some(["Style", "画面风格"]),
@@ -42,6 +44,13 @@ pub const CHOICES: [Choice; 5] = [
         key: "show",
         title: Some(["Show", "平时显示"]),
         options: &[("always", ["Always", "一直显示"]), ("busy", ["Only when something is going on", "有事才出现"])],
+        usual: 0,
+    },
+    Choice {
+        key: "sound",
+        title: Some(["Sounds", "提示音"]),
+        options: &[("off", ["Off", "关闭"]), ("waiting", ["When I am needed", "只在等我时"]),
+                   ("all", ["When I am needed or a task is finished", "等我和做完时"])],
         usual: 0,
     },
     Choice {
@@ -122,6 +131,10 @@ impl Settings {
         self.picked[SHOW] == 1
     }
 
+    pub fn plays(&self, sound: Sound) -> bool {
+        self.picked[SOUND] >= if sound == Sound::Waiting { 1 } else { 2 }
+    }
+
     /// The keys as they are shown, or None when it is off.
     pub fn shortcut(&self) -> Option<&'static str> {
         let (name, text) = CHOICES[SHORTCUT].options[self.picked[SHORTCUT]];
@@ -146,7 +159,7 @@ mod tests {
 
     #[test]
     fn a_damaged_file_changes_nothing() {
-        let usual = Settings { chinese: true, picked: [0, 0, 1, 0, 0], hidden: vec![] };
+        let usual = Settings { chinese: true, picked: [0, 0, 1, 0, 0, 0], hidden: vec![] };
         for saved in [Value::Null, json!([1]), json!({"size": "huge", "show": 1, "shortcut": null, "hidden": "grok"}),
                       json!({"hidden": ["claude", "codex", "antigravity", "grok"]})] {
             assert_eq!(Settings::read(&saved, true), usual, "{saved}");
@@ -179,6 +192,17 @@ mod tests {
         assert_eq!(s.refresh(), "refresh antigravity");
         s.change("agent:codex");
         assert_eq!(s.refresh(), "refresh codex antigravity");
+    }
+
+    #[test]
+    fn sounds_are_off_until_they_are_wanted() {
+        let mut s = Settings::read(&Value::Null, false);
+        let mut heard = vec![(s.plays(Sound::Waiting), s.plays(Sound::Done))];
+        for id in ["sound:waiting", "sound:all"] {
+            s.change(id);
+            heard.push((s.plays(Sound::Waiting), s.plays(Sound::Done)));
+        }
+        assert_eq!(heard, [(false, false), (true, false), (true, true)]);
     }
 
     #[test]
