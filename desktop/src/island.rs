@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 /// Logical size of the open panel; the window adds `MARGIN` on every side for the shadow.
 pub const PANEL: (f64, f64) = (680.0, 196.0);
 pub const MARGIN: f64 = 70.0;
-/// Distance between the glass and the screen edge it is attached to.
-const GAP: f64 = 14.0;
+/// Distance from the edges of the screen, except where a style touches the one it is attached to.
+pub const GAP: f64 = 14.0;
 /// The longest pill, in a row and in a column. The same numbers are in app.js.
 const LONGEST: (f64, f64) = (680.0, 300.0);
 /// Dropped closer than this to an edge, the island attaches to it.
@@ -63,6 +63,8 @@ pub struct Screen {
     /// Screen pixels per pixel of the page: the scale of Windows times `zoom`.
     pub scale: f64,
     pub zoom: f64,
+    /// Distance from the edge it is attached to.
+    pub gap: f64,
 }
 
 impl Screen {
@@ -112,29 +114,30 @@ impl Place {
     /// Panel centre in screen pixels; the whole panel always fits on the screen.
     fn center(&self, s: &Screen) -> (f64, f64) {
         let (w, h) = ((PANEL.0 / 2.0 + GAP) * s.scale, (PANEL.1 / 2.0 + GAP) * s.scale);
+        let near = (GAP - s.gap) * s.scale;
         let (x0, y0) = (s.work.left + w, s.work.top + h);
         let (x1, y1) = ((s.work.right - w).max(x0), (s.work.bottom - h).max(y0));
         let x = (s.area.left + self.x * (s.area.right - s.area.left)).clamp(x0, x1);
         let y = (s.area.top + self.y * (s.area.bottom - s.area.top)).clamp(y0, y1);
         match self.edge {
-            Edge::Top => (x, y0),
-            Edge::Bottom => (x, y1),
-            Edge::Left => (x0, y),
-            Edge::Right => (x1, y),
+            Edge::Top => (x, y0 - near),
+            Edge::Bottom => (x, y1 + near),
+            Edge::Left => (x0 - near, y),
+            Edge::Right => (x1 + near, y),
             Edge::Free => (x, y),
         }
     }
 
     /// The logos stand in a row, or in a column on the sides.
-    pub fn pill(&self, length: f64) -> (f64, f64) {
+    pub fn pill(&self, (length, thick): (f64, f64)) -> (f64, f64) {
         match self.edge {
-            Edge::Left | Edge::Right => (44.0, length.clamp(44.0, LONGEST.1)),
-            _ => (length.clamp(44.0, LONGEST.0), 44.0),
+            Edge::Left | Edge::Right => (thick, length.clamp(44.0, LONGEST.1)),
+            _ => (length.clamp(44.0, LONGEST.0), thick),
         }
     }
 
-    fn pill_rect(&self, s: &Screen, length: f64) -> Rect {
-        let (c, size) = (self.center(s), self.pill(length));
+    fn pill_rect(&self, s: &Screen, pill: (f64, f64)) -> Rect {
+        let (c, size) = (self.center(s), self.pill(pill));
         let (dx, dy) = ((PANEL.0 - size.0) / 2.0 * s.scale, (PANEL.1 - size.1) / 2.0 * s.scale);
         let c = match self.edge {
             Edge::Top => (c.0, c.1 - dy),
@@ -203,8 +206,8 @@ pub struct Island {
     pub screen: Screen,
     /// Panel centre in screen pixels.
     pub center: (f64, f64),
-    /// Of the pill, as measured by the page.
-    pub length: f64,
+    /// How long and how thick the pill is, as measured by the page.
+    pub pill: (f64, f64),
     motion: Motion,
     dwell: Option<Instant>,
     left: Option<Instant>,
@@ -220,7 +223,7 @@ impl Island {
             place,
             screen,
             center: place.center(&screen),
-            length: 120.0,
+            pill: (120.0, 44.0),
             motion: Motion::Rest,
             dwell: None,
             left: None,
@@ -322,7 +325,7 @@ impl Island {
 
     fn step_closed(&mut self, now: Instant, i: &Input) {
         // Only the pill itself opens it. The edge of a screen does not: the cursor goes there for close buttons and tabs.
-        let on_pill = self.view == View::Pill && self.place.pill_rect(&self.screen, self.length).has(i.cursor);
+        let on_pill = self.view == View::Pill && self.place.pill_rect(&self.screen, self.pill).has(i.cursor);
         let mut open = i.toggled;
         // Dragging something else over the pill must not open the island.
         if on_pill && !i.button {
@@ -351,7 +354,7 @@ mod tests {
 
     fn screen(left: f64, w: f64, h: f64, scale: f64) -> Screen {
         let area = Rect { left, top: 0.0, right: left + w, bottom: h };
-        Screen { area, work: Rect { bottom: h - 48.0 * scale, ..area }, scale, zoom: 1.0 }
+        Screen { area, work: Rect { bottom: h - 48.0 * scale, ..area }, scale, zoom: 1.0, gap: GAP }
     }
 
     /// Two screens side by side, like a desk with a wide main screen on the left.
@@ -552,9 +555,22 @@ mod tests {
     #[test]
     fn a_long_pill_keeps_to_its_window() {
         let place = |edge| Place { edge, x: 0.5, y: 0.5 };
-        assert_eq!(place(Edge::Top).pill(900.0), (680.0, 44.0));
-        assert_eq!(place(Edge::Left).pill(900.0), (44.0, 300.0));
-        assert_eq!(place(Edge::Left).pill(10.0), (44.0, 44.0));
+        assert_eq!(place(Edge::Top).pill((900.0, 36.0)), (680.0, 36.0));
+        assert_eq!(place(Edge::Left).pill((900.0, 40.0)), (40.0, 300.0));
+        assert_eq!(place(Edge::Left).pill((10.0, 44.0)), (44.0, 44.0));
+    }
+
+    #[test]
+    fn a_style_can_touch_the_edge_it_is_attached_to() {
+        let s = Screen { gap: 0.0, ..screen(0.0, 2000.0, 1000.0, 1.0) };
+        for (edge, center) in [(Edge::Top, (1000.0, 98.0)), (Edge::Bottom, (1000.0, 854.0)),
+                               (Edge::Left, (340.0, 500.0)), (Edge::Right, (1660.0, 500.0)), (Edge::Free, (1000.0, 500.0))] {
+            let place = Place { edge, x: 0.5, y: 0.5 };
+            assert_eq!(place.center(&s), center);
+        }
+        // Along the edge it still keeps clear of the corners.
+        assert_eq!(Place { edge: Edge::Top, x: 0.0, y: 0.0 }.center(&s), (354.0, 98.0));
+        assert_eq!(Place::default().pill_rect(&s, (120.0, 36.0)), Rect { left: 940.0, top: 0.0, right: 1060.0, bottom: 36.0 });
     }
 
     #[test]

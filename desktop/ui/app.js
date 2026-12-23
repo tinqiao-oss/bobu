@@ -1,5 +1,3 @@
-import { createGlass } from './glass.js';
-
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const $ = (id) => document.getElementById(id);
@@ -16,40 +14,43 @@ const PANEL = { w: 680, h: 196 };
 const GAP = 14;
 // The longest pill, in a row and in a column. The same numbers are in island.rs.
 const LONGEST = [680, 300];
+// Per style: how thick the pill is in a row and in a column, the room at its ends, the corners of the pill
+// and of the panel, and whether a quota is a ring, in the pill and in the panel.
+const LOOKS = {
+  plain: { thick: [44, 44], ends: 16, corners: [22, 38], rings: [true, false] },
+  dial: { thick: [44, 44], ends: 28, corners: [12, 20], rings: [false, false] },
+  notch: { thick: [36, 40], ends: 34, corners: [18, 34], rings: [false, false] },
+  discs: { thick: [44, 44], ends: 4, corners: [22, 28], rings: [true, true] },
+};
 const SIDE = { top: [0, -1], bottom: [0, 1], left: [-1, 0], right: [1, 0], free: [0, 0] };
 const KEYS = ['w', 'h', 'x', 'y', 'r', 'panel', 'seen'];
 
 function restAt({ view, edge, pill: [w, h] }) {
-  if (view === 'open') return { ...PANEL, x: 0, y: 0, r: 38, panel: 1, seen: 1 };
+  if (view === 'open') return { ...PANEL, x: 0, y: 0, r: style.corners[1], panel: 1, seen: 1 };
   const [sx, sy] = SIDE[edge], out = view === 'hidden' ? 1 : 0;
   return {
-    w, h, r: Math.min(w, h) / 2, panel: 0, seen: 1 - out,
+    w, h, r: style.corners[0], panel: 0, seen: 1 - out,
     x: sx * ((PANEL.w - w) / 2 + out * (w + GAP + 12)),
     y: sy * ((PANEL.h - h) / 2 + out * (h + GAP + 12)),
   };
 }
 
 const still = matchMedia('(prefers-reduced-motion: reduce)');
-const glass = createGlass($('glass'), (works) => {
-  $('island').classList.toggle('plain', !works);
-  frameDirty = true;
-  if (view !== 'hidden') wake();
-});
+const lightTheme = matchMedia('(prefers-color-scheme: light)');
+let look = 'plain';
+let style = LOOKS[look];
 let goal = restAt({ view: 'hidden', edge: 'top', pill: [120, 44] });
 const now = { ...goal };
 const speed = Object.fromEntries(KEYS.map((k) => [k, 0]));
 let view = 'hidden';
 let edge = 'top';
 let bounds = null;
-let dragging = false;
-let frameDirty = true;
 let last = 0;
 let ticking = false;
 let shown = null;
 let fitted = {};
 // Quotas that were read. One whose week has just ended has no value until it is read again.
 const known = new Set();
-let turn = 0;
 
 // Name, logo, how the `by` of a reported run mentions it, and what the logo already says of a model.
 const AGENTS = {
@@ -99,13 +100,19 @@ function agentOf(row) {
 
 function logo(agent) {
   const img = el('img');
-  [img.alt, img.src] = [AGENTS[agent][0], `logos/${AGENTS[agent][1]}.svg`];
+  [img.alt, img.src, img.className] = [AGENTS[agent][0], `logos/${AGENTS[agent][1]}.svg`, 'logo'];
   return img;
 }
 
-// The logo of who does the work, or a dot for others.
-function mark(agent) {
-  return agent ? logo(agent) : el('i', 'other');
+// The logo of who does the work, or a dot for others. It moves while the work is running.
+function mark(agent, live) {
+  const n = agent ? logo(agent) : el('i', 'other');
+  if (live) {
+    n.classList.add('live', agent ?? 'other');
+    // Every update builds new elements; this keeps the movement where it was.
+    n.style.animationDelay = `${-performance.now()}ms`;
+  }
+  return n;
 }
 
 // The model as it is written next to the logo: "6.3 Astra", "Neon", "4.7", "Opus 5.6".
@@ -130,7 +137,7 @@ function chips(rows, names = false) {
 
 function line(row, detailed) {
   const li = el('li'), agent = agentOf(row), running = row.state === 'running';
-  li.append(mark(agent), el('span', 'name', [row.by, row.title].filter(Boolean).join(' · ')));
+  li.append(mark(agent, running), el('span', 'name', [row.by, row.title].filter(Boolean).join(' · ')));
   if (row.model) li.append(el('span', 'model', modelOf(row)));
   if (!detailed) li.append(...chips([row]));
   li.append(el('span', `soft ${row.state}`, running ? ago(row.since) : t.states[row.state]));
@@ -155,66 +162,74 @@ function weekLeft(pool) {
   return pool?.resets ? Math.min(100, Math.max(0, pool.resets - Date.now() / 1000) / WEEK * 100) : pool?.left ?? 0;
 }
 
-// One agent in the pill, followed by the subagents it runs. A light circles the logo while it
-// works, with a number if several of its sessions do. The dot is its most urgent other state.
-// The ring is the quota left, in the colours of the bars in the panel; without a weekly quota there is none.
-function badge(agent, rows, pool) {
-  const on = rows.filter((r) => r.state === 'running').length, subs = chips(rows);
-  const unit = el('div', subs.length ? 'unit busy' : 'unit'), box = el('div', on ? 'agent on' : 'agent');
-  const left = pool?.left ?? 0, time = weekLeft(pool), ring = document.createElementNS(SVG, 'svg');
-  ring.setAttribute('viewBox', '0 0 28 28');
-  const arc = (cls, from, to) => {
-    if (to - from < 0.5) return;
+// The quota left, the same everywhere: white is what is left for the rest of the week, green what is spare on
+// top of that, yellow what was used up faster than the week passes. The tick is how much of the week is left.
+function meter(pool, ring) {
+  const left = pool?.left ?? 0, time = weekLeft(pool);
+  const parts = [['', 0, Math.min(left, time)], ['spare', time, left], ['fast', left, time]].filter(([, from, to]) => to - from >= 0.5);
+  if (!ring) {
+    const bar = el('div', 'bar');
+    for (const [cls, from, to] of parts) {
+      const i = el('i', cls);
+      [i.style.left, i.style.width] = [`${from}%`, `${to - from}%`];
+      bar.append(i);
+    }
+    if (pool?.resets) {
+      const tick = el('b');
+      tick.style.left = `${time}%`;
+      bar.append(tick);
+    }
+    return bar;
+  }
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('viewBox', '0 0 28 28');
+  svg.setAttribute('class', 'ring');
+  const tick = pool?.resets ? [['cut', time - 2.6, time + 2.6], ['tick', time - 1.1, time + 1.1]] : [];
+  for (const [cls, from, to] of [['track', 0, 100], ...parts, ...tick]) {
     const c = document.createElementNS(SVG, 'circle');
     for (const [k, v] of Object.entries({ class: cls, cx: 14, cy: 14, r: 13, pathLength: 100,
       'stroke-dasharray': `${to - from} 100`, 'stroke-dashoffset': -from })) c.setAttribute(k, v);
-    ring.append(c);
-  };
-  if (known.has(agent)) {
-    arc('track', 0, 100);
-    arc('left', 0, Math.min(left, time));
-    arc('spare', time, left);
-    arc('fast', left, time);
+    svg.append(c);
   }
-  box.append(ring, logo(agent));
-  if (on) {
-    const spin = el('i', 'spin');
-    // Every update builds new elements; this keeps the light where it was.
-    spin.style.animationDelay = `${-performance.now() % 1600}ms`;
-    box.append(spin);
-    if (on > 1) box.append(el('b', 'count', `${on}`));
-  }
+  return svg;
+}
+
+function percent(pool) {
+  const n = el('span', 'left', pool ? `${Math.round(pool.left)}` : '—');
+  if (pool) n.append(el('small', '', '%'));
+  return n;
+}
+
+// One agent in the pill, followed by the subagents it runs. Its logo is bright while it works, with a
+// number if several of its sessions do. The dot is its most urgent other state.
+function badge(agent, rows, pool) {
+  const on = rows.filter((r) => r.state === 'running').length, subs = chips(rows);
+  const unit = el('div', subs.length ? 'unit busy' : 'unit'), box = el('div', on ? 'agent on' : 'agent');
+  box.append(logo(agent));
+  // Without a weekly quota there is none to draw.
+  if (known.has(agent)) box.append(el('span', 'num', pool ? `${Math.round(pool.left)}` : '—'), meter(pool, style.rings[0]));
+  if (on > 1) box.append(el('b', 'count', `${on}`));
+  unit.append(box);
   // Rows come sorted by urgency.
   const top = rows.find((r) => r.state !== 'running');
   if (top) box.append(el('i', `dot ${top.state}`));
-  unit.append(box, ...subs);
+  if (top?.state === 'waiting') unit.append(el('span', 'say', t.states.waiting));
+  unit.append(...subs);
   return unit;
 }
 
-// White is the quota that is left, the tick is the time that is left. Quota beyond the tick is
-// spare (green); a gap before it was used up faster than the week passes (orange).
 function quotaRow(key, agent, pool) {
-  const li = el('li', key === 'antigravity_claude' ? 'sub' : ''), bar = el('div', 'bar');
-  const rest = pool?.resets ? Math.max(0, pool.resets - Date.now() / 1000) : null;
-  const left = pool?.left ?? 0, time = weekLeft(pool);
-  const part = (cls, from, to) => {
-    const i = el('i', cls);
-    i.style.left = `${from}%`;
-    i.style.width = `${to - from}%`;
-    bar.append(i);
-  };
-  part('', 0, Math.min(left, time));
-  if (left > time) part('spare', time, left);
-  if (left < time) part('fast', left, time);
-  if (rest !== null) {
-    const tick = el('b');
-    tick.style.left = `${time}%`;
-    bar.append(tick);
+  const sub = key !== agent, li = el('li', sub ? 'sub' : ''), logos = el('span', 'pair');
+  if (sub) {
+    const host = logo(key.split('_')[0]);
+    host.className = 'host';
+    logos.append(host);
   }
+  logos.append(logo(agent));
   const age = pool ? Date.now() / 1000 - pool.at : 0, old = age > STALE;
   if (old) li.classList.add('stale');
-  li.append(logo(agent), bar, el('span', 'left', pool ? `${Math.round(pool.left)}%` : '—'),
-    el('span', 'time soft', old ? t.old(Math.round(age / 3600)) : rest === null ? '' : until(rest)));
+  const time = old ? t.old(Math.round(age / 3600)) : pool?.resets ? until(Math.max(0, pool.resets - Date.now() / 1000)) : '';
+  li.append(logos, meter(pool, style.rings[1]), percent(pool), el('span', 'time soft', time));
   return li;
 }
 
@@ -247,10 +262,10 @@ function render({ edge, data, lang, hidden, taken }) {
   units.replaceChildren(...mine.map((k) => badge(k, rows.filter((r) => agentOf(r) === k), data?.quota[k])));
   // An even number keeps the pill, which is centred, on whole pixels. What does not fit gets smaller.
   units.style.zoom = 1;
-  const size = tall ? units.offsetHeight : units.offsetWidth, room = LONGEST[tall ? 1 : 0] - 16;
+  const size = tall ? units.offsetHeight : units.offsetWidth, room = LONGEST[tall ? 1 : 0] - style.ends;
   if (size > room) units.style.zoom = room / size;
-  const length = Math.min(room, Math.ceil(size / 2) * 2) + 16, busy = rows.length > 0;
-  if (length !== fitted.length || busy !== fitted.busy) invoke('fit', fitted = { length, busy });
+  const length = Math.min(room, Math.ceil(size / 2) * 2) + style.ends, thick = style.thick[tall ? 1 : 0], busy = rows.length > 0;
+  if (length !== fitted.length || thick !== fitted.thick || busy !== fitted.busy) invoke('fit', fitted = { length, thick, busy });
 
   const label = $('label');
   label.className = state;
@@ -315,7 +330,7 @@ function layout() {
   s.width = `${now.w}px`;
   s.height = `${now.h}px`;
   s.transform = `translate(${now.x - now.w / 2}px, ${now.y - now.h / 2}px)`;
-  s.borderRadius = `${now.r}px`;
+  s.setProperty('--r', `${now.r}px`);
   const p = Math.min(1, Math.max(0, now.panel));
   $('pill').style.opacity = Math.max(0, 1 - p * 3.2);
   $('panel').style.opacity = Math.max(0, (p - 0.35) / 0.65);
@@ -327,8 +342,6 @@ function tick(time) {
   last = time;
   for (; rest > 0; rest -= 1 / 240) moving = step(Math.min(rest, 1 / 240));
   layout();
-  if (moving || frameDirty) glass.draw(now, bounds, edge === 'free');
-  frameDirty = false;
   if (moving) requestAnimationFrame(tick);
   else { ticking = false; last = 0; }
 }
@@ -337,52 +350,31 @@ function wake() {
   if (!ticking) { ticking = true; requestAnimationFrame(tick); }
 }
 
-// Refresh what the glass shows of the screen behind it, only while it is visible.
-let filming = false;
-let hiddenAt = 0;
-async function film() {
-  if (filming) return;
-  filming = true;
-  // After hiding, only as long as it takes to slide out: a hidden page may get no more frames.
-  while (view !== 'hidden' || performance.now() - hiddenAt < 600) {
-    const start = performance.now();
-    if (glass.setBackdrop(await invoke('backdrop'))) { frameDirty = true; wake(); }
-    const gap = dragging ? 12 : view === 'open' || ticking ? 33 : 250;
-    await new Promise((r) => setTimeout(r, Math.max(4, gap - (performance.now() - start))));
-  }
-  filming = false;
-}
-
-async function show(data) {
+function show(data) {
   if (!data) return;
   shown = data;
+  const root = document.documentElement;
+  [look, style] = [data.look, LOOKS[data.look]];
+  root.dataset.look = look;
+  // The notch is always black.
+  root.dataset.theme = look !== 'notch' && (data.theme === 'light' || (data.theme === 'auto' && lightTheme.matches)) ? 'light' : 'dark';
+  root.classList.toggle('open', data.view === 'open');
+  root.classList.toggle('dragging', data.dragging);
   render(data);
-  const mine = ++turn, asleep = view === 'hidden' && !ticking;
-  if (asleep) {
-    // Start from behind the current edge, which may have changed while hidden.
-    Object.assign(now, restAt({ ...data, view: 'hidden' }));
-  }
-  if (view === 'hidden' && data.view !== 'hidden') {
-    // Have the first picture ready before the glass drops in.
-    const picture = await invoke('backdrop');
-    // Something newer came in the meantime.
-    if (mine !== turn) return;
-    glass.setBackdrop(picture);
-  }
-  if (view !== 'hidden' && data.view === 'hidden') hiddenAt = performance.now();
-  ({ view, edge, bounds, dragging } = data);
+  const asleep = view === 'hidden' && !ticking;
+  // Start from behind the current edge, which may have changed while hidden.
+  if (asleep) Object.assign(now, restAt({ ...data, view: 'hidden' }));
+  ({ view, edge, bounds } = data);
+  // While it is dragged it is attached to nothing.
+  $('island').dataset.edge = data.dragging ? 'free' : edge;
   goal = restAt(data);
-  document.documentElement.classList.toggle('dragging', dragging);
-  // Nothing to draw, and the screen must not be read.
-  if (asleep && view === 'hidden') return;
-  frameDirty = true;
-  wake();
-  film();
+  if (!asleep || view !== 'hidden') wake();
 }
 
 // Times move on even when nothing else changes.
 setInterval(() => { if (shown && view !== 'hidden') render(shown); }, 15000);
-addEventListener('resize', () => { frameDirty = true; wake(); });
+addEventListener('resize', wake);
+lightTheme.addEventListener('change', () => show(shown));
 addEventListener('contextmenu', (e) => { e.preventDefault(); invoke('open_menu'); });
 await listen('view', (e) => show(e.payload));
 const first = await invoke('state');

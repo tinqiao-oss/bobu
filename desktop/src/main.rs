@@ -10,7 +10,7 @@ mod win;
 use feed::Feed;
 use island::{Edge, Input, Island, Place, View, MARGIN, PANEL};
 use serde_json::{json, Value};
-use settings::{Settings, AGENTS, CHOICES};
+use settings::{Settings, AGENTS, CHOICES, THEME};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -34,7 +34,8 @@ struct Shared {
     reset: AtomicBool,
     /// Its menu is open over the panel.
     menu: AtomicBool,
-    pill_length: AtomicU32,
+    /// How long and how thick the pill is.
+    pill: [AtomicU32; 2],
     /// The page has something to tell.
     busy: AtomicBool,
     /// Last payload sent to the page, for when it loads later than the first event.
@@ -63,11 +64,13 @@ fn payload(isl: &Island, data: &Option<Value>, settings: &Settings, taken: Optio
     json!({
         "view": view,
         "edge": isl.place.edge.name(),
-        "pill": isl.place.pill(isl.length),
+        "pill": isl.place.pill(isl.pill),
         "dragging": isl.dragging(),
         "bounds": (!isl.moving()).then(|| [x(a.left), y(a.top), x(a.right), y(a.bottom)]),
         "data": data,
         "lang": if settings.chinese { "zh" } else { "en" },
+        "look": settings.look(),
+        "theme": settings.theme(),
         "hidden": settings.hidden,
         "taken": taken,
     })
@@ -108,6 +111,8 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let settings = app.state::<Shared>().settings.lock().unwrap().clone();
     let l = settings.chinese as usize;
     let check = |id: String, text: &str, on: bool| CheckMenuItem::with_id(app, id, text, true, on, None::<&str>);
+    // The notch is black in every theme.
+    let usable = |choice: usize| choice != THEME || settings.look() != "notch";
     let plain = |id: &str, text: [&str; 2]| MenuItem::with_id(app, id, text[l], true, None::<&str>);
 
     let agents = Submenu::new(app, ["Agents", "显示哪几家"][l], true)?;
@@ -115,14 +120,22 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         agents.append(&check(format!("agent:{id}"), name, !settings.hidden.contains(&id))?)?;
     }
     let menu = Menu::new(app)?;
-    for (c, picked) in CHOICES.iter().zip(settings.picked) {
-        let sub = Submenu::new(app, c.title[l], true)?;
-        for (n, (value, text)) in c.options.iter().enumerate() {
-            sub.append(&check(format!("{}:{value}", c.key), text[l], n == picked)?)?;
+    let mut sub = agents.clone();
+    for (i, c) in CHOICES.iter().enumerate() {
+        match c.title {
+            Some(title) => {
+                sub = Submenu::new(app, title[l], true)?;
+                menu.append(&sub)?;
+            }
+            None => sub.append(&PredefinedMenuItem::separator(app)?)?,
         }
-        menu.append(&sub)?;
+        for (n, (value, text)) in c.options.iter().enumerate() {
+            let item = check(format!("{}:{value}", c.key), text[l], n == settings.picked[i])?;
+            item.set_enabled(usable(i))?;
+            sub.append(&item)?;
+        }
     }
-    menu.insert(&agents, 1)?;
+    menu.insert(&agents, 2)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&plain("language", ["切换到中文", "Switch to English"])?)?;
     menu.append(&check("start".into(), ["Start with Windows", "开机自动启动"][l], win::starts_with_windows(NAME))?)?;
@@ -163,11 +176,13 @@ fn state(app: AppHandle) -> Value {
     app.state::<Shared>().payload.lock().unwrap().clone()
 }
 
-/// The page tells how long the pill has to be for what it shows, and whether that is anything but quotas.
+/// The page tells how large the pill has to be for what it shows, and whether that is anything but quotas.
 #[tauri::command]
-fn fit(app: AppHandle, length: u32, busy: bool) {
-    app.state::<Shared>().pill_length.store(length, Relaxed);
-    app.state::<Shared>().busy.store(busy, Relaxed);
+fn fit(app: AppHandle, length: u32, thick: u32, busy: bool) {
+    let shared = app.state::<Shared>();
+    shared.pill[0].store(length, Relaxed);
+    shared.pill[1].store(thick, Relaxed);
+    shared.busy.store(busy, Relaxed);
 }
 
 /// Show the menu at the cursor and wait until it is closed.
@@ -182,15 +197,6 @@ fn open_menu(app: AppHandle) {
     let _ = window.popup_menu(&menu);
     shared.menu.store(false, Relaxed);
     win::bring_back(before, own.0);
-}
-
-/// Half-size RGBA pixels of what is behind the window, after an 8-byte size header.
-/// They only feed the glass shader in our own page and are never stored.
-#[tauri::command(async)]
-fn backdrop(app: AppHandle) -> tauri::ipc::Response {
-    let hwnd = app.get_webview_window("main").and_then(|w| w.hwnd().ok());
-    let bytes = hwnd.and_then(|h| win::backdrop(h.0 as _)).unwrap_or_default();
-    tauri::ipc::Response::new(bytes)
 }
 
 fn run_loop(app: AppHandle, hwnd: win::Handle, toggle: win::Handle) {
@@ -229,7 +235,7 @@ fn run_loop(app: AppHandle, hwnd: win::Handle, toggle: win::Handle) {
         let (x, y) = win::cursor();
         let here = win::screen_at(x, y, size);
         let data = shared.feed.latest();
-        isl.length = shared.pill_length.load(Relaxed) as f64;
+        isl.pill = (shared.pill[0].load(Relaxed) as f64, shared.pill[1].load(Relaxed) as f64);
         if shared.reset.swap(false, Relaxed) {
             home = (0, 0);
             isl.move_to(Place::default(), win::screen_at(0, 0, size));
@@ -312,7 +318,7 @@ fn main() {
     let Some(toggle) = win::single_instance() else { return };
 
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![state, backdrop, fit, open_menu])
+        .invoke_handler(tauri::generate_handler![state, fit, open_menu])
         .setup(move |app| {
             let saved = load(app.handle(), "settings.json").unwrap_or_default();
             let settings = Arc::new(Mutex::new(Settings::read(&saved, win::speaks_chinese())));
@@ -321,7 +327,7 @@ fn main() {
                 settings,
                 reset: AtomicBool::new(false),
                 menu: AtomicBool::new(false),
-                pill_length: AtomicU32::new(120),
+                pill: [AtomicU32::new(120), AtomicU32::new(44)],
                 busy: AtomicBool::new(false),
                 payload: Mutex::new(Value::Null),
             });

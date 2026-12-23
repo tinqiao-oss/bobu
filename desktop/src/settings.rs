@@ -1,4 +1,5 @@
 //! What the menu can change. It is kept in settings.json.
+use crate::island::GAP;
 use serde_json::{json, Value};
 
 /// In English and in Chinese.
@@ -6,31 +7,46 @@ pub type Text = [&'static str; 2];
 
 pub struct Choice {
     pub key: &'static str,
-    pub title: Text,
+    /// None for one that goes under the choice before it.
+    pub title: Option<Text>,
     /// Each as it is written in the file and in the menu.
     pub options: &'static [(&'static str, Text)],
     usual: usize,
 }
 
-const SIZE: usize = 0;
-const SHOW: usize = 1;
-const SHORTCUT: usize = 2;
-pub const CHOICES: [Choice; 3] = [
+const LOOK: usize = 0;
+pub const THEME: usize = 1;
+const SIZE: usize = 2;
+const SHOW: usize = 3;
+const SHORTCUT: usize = 4;
+pub const CHOICES: [Choice; 5] = [
+    Choice {
+        key: "look",
+        title: Some(["Style", "画面风格"]),
+        options: &[("plain", ["Plain", "简洁"]), ("dial", ["Dial", "仪表"]), ("notch", ["Notch", "刘海"]), ("discs", ["Discs", "圆片"])],
+        usual: 0,
+    },
+    Choice {
+        key: "theme",
+        title: None,
+        options: &[("auto", ["Follow Windows", "跟随系统"]), ("dark", ["Dark", "深色"]), ("light", ["Light", "浅色"])],
+        usual: 0,
+    },
     Choice {
         key: "size",
-        title: ["Size", "大小"],
+        title: Some(["Size", "大小"]),
         options: &[("small", ["Small", "小"]), ("normal", ["Normal", "标准"]), ("large", ["Large", "大"])],
         usual: 1,
     },
     Choice {
         key: "show",
-        title: ["Show", "平时显示"],
+        title: Some(["Show", "平时显示"]),
         options: &[("always", ["Always", "一直显示"]), ("busy", ["Only when something is going on", "有事才出现"])],
         usual: 0,
     },
     Choice {
         key: "shortcut",
-        title: ["Shortcut", "快捷键"],
+        title: Some(["Shortcut", "快捷键"]),
         options: &[("ctrl+alt+g", ["Ctrl+Alt+G"; 2]), ("ctrl+alt+b", ["Ctrl+Alt+B"; 2]),
                    ("ctrl+shift+alt+b", ["Ctrl+Shift+Alt+B"; 2]), ("off", ["Off", "关闭"])],
         usual: 0,
@@ -89,8 +105,17 @@ impl Settings {
         }
     }
 
-    pub fn size(&self) -> f64 {
-        [0.85, 1.0, 1.2][self.picked[SIZE]]
+    pub fn look(&self) -> &'static str {
+        CHOICES[LOOK].options[self.picked[LOOK]].0
+    }
+
+    pub fn theme(&self) -> &'static str {
+        CHOICES[THEME].options[self.picked[THEME]].0
+    }
+
+    /// How large it is, and its distance from the edge of the screen: the notch grows out of it.
+    pub fn size(&self) -> (f64, f64) {
+        ([0.85, 1.0, 1.2][self.picked[SIZE]], if self.look() == "notch" { 0.0 } else { GAP })
     }
 
     pub fn only_when_busy(&self) -> bool {
@@ -121,7 +146,7 @@ mod tests {
 
     #[test]
     fn a_damaged_file_changes_nothing() {
-        let usual = Settings { chinese: true, picked: [1, 0, 0], hidden: vec![] };
+        let usual = Settings { chinese: true, picked: [0, 0, 1, 0, 0], hidden: vec![] };
         for saved in [Value::Null, json!([1]), json!({"size": "huge", "show": 1, "shortcut": null, "hidden": "grok"}),
                       json!({"hidden": ["claude", "codex", "antigravity", "grok"]})] {
             assert_eq!(Settings::read(&saved, true), usual, "{saved}");

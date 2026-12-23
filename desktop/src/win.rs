@@ -98,8 +98,8 @@ pub fn signalled(event: HANDLE) -> bool {
     !event.is_null() && unsafe { WaitForSingleObject(event, 0) == WAIT_OBJECT_0 }
 }
 
-/// The screen at this point, for an island of this size.
-pub fn screen_at(x: i32, y: i32, size: f64) -> Screen {
+/// The screen at this point, for an island of this size and this far from its edge.
+pub fn screen_at(x: i32, y: i32, (size, gap): (f64, f64)) -> Screen {
     unsafe {
         let m = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
         let mut info: MONITORINFO = std::mem::zeroed();
@@ -117,6 +117,7 @@ pub fn screen_at(x: i32, y: i32, size: f64) -> Screen {
             work,
             scale: dpi * zoom,
             zoom,
+            gap,
         }
     }
 }
@@ -182,10 +183,6 @@ pub fn prepare(hwnd: HWND) {
         let add = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | add as isize);
         SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
-        // Keeps our own pixels out of `backdrop`; screenshots and recordings skip the island too.
-        if SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) == 0 {
-            eprintln!("capture exclusion failed: {}", GetLastError());
-        }
     }
 }
 
@@ -236,70 +233,6 @@ pub fn hide(hwnd: HWND) {
     unsafe { ShowWindow(hwnd, SW_HIDE) };
 }
 
-/// Screen pixels behind the window at half size: u32 width, u32 height, RGBA.
-pub fn backdrop(hwnd: HWND) -> Option<Vec<u8>> {
-    unsafe {
-        if IsWindowVisible(hwnd) == 0 {
-            return None;
-        }
-        // Without the exclusion we would film ourselves.
-        let mut affinity = 0;
-        if GetWindowDisplayAffinity(hwnd, &mut affinity) == 0 || affinity != WDA_EXCLUDEFROMCAPTURE {
-            return None;
-        }
-        let mut r: RECT = std::mem::zeroed();
-        GetWindowRect(hwnd, &mut r);
-        let (w, h) = ((r.right - r.left) & !1, (r.bottom - r.top) & !1);
-        if w <= 0 || h <= 0 {
-            return None;
-        }
-        let mut info: BITMAPINFO = std::mem::zeroed();
-        info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
-        info.bmiHeader.biWidth = w;
-        info.bmiHeader.biHeight = -h;
-        info.bmiHeader.biPlanes = 1;
-        info.bmiHeader.biBitCount = 32;
-
-        let screen = GetDC(null_mut());
-        let dc = CreateCompatibleDC(screen);
-        let mut bits = null_mut();
-        let bmp = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-        let mut out = None;
-        if !bmp.is_null() {
-            let old = SelectObject(dc, bmp);
-            if BitBlt(dc, 0, 0, w, h, screen, r.left, r.top, SRCCOPY) != 0 {
-                GdiFlush();
-                let src = std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize);
-                out = Some(halve(src, w as usize, h as usize));
-            }
-            SelectObject(dc, old);
-            DeleteObject(bmp);
-        }
-        DeleteDC(dc);
-        ReleaseDC(null_mut(), screen);
-        out
-    }
-}
-
-/// BGRA in, half-size opaque RGBA with a size header out.
-fn halve(src: &[u8], w: usize, h: usize) -> Vec<u8> {
-    let (hw, hh) = (w / 2, h / 2);
-    let mut out = Vec::with_capacity(8 + hw * hh * 4);
-    out.extend((hw as u32).to_le_bytes());
-    out.extend((hh as u32).to_le_bytes());
-    for y in 0..hh {
-        for x in 0..hw {
-            let i = (y * 2 * w + x * 2) * 4;
-            let avg = |c: usize| {
-                let sum = src[i + c] as u16 + src[i + 4 + c] as u16 + src[i + w * 4 + c] as u16 + src[i + w * 4 + 4 + c] as u16;
-                (sum / 4) as u8
-            };
-            out.extend([avg(2), avg(1), avg(0), 255]);
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -310,12 +243,5 @@ mod tests {
         assert!(!starts_with_windows(&name));
         assert!(start_with_windows(&name, true) && starts_with_windows(&name));
         assert!(start_with_windows(&name, false) && !starts_with_windows(&name));
-    }
-
-    #[test]
-    fn halve_averages_and_swaps_channels() {
-        let px = |b, g, r| [b, g, r, 0u8];
-        let src: Vec<u8> = [px(0, 10, 100), px(4, 10, 200), px(8, 10, 100), px(12, 10, 200)].concat();
-        assert_eq!(halve(&src, 2, 2), [1, 0, 0, 0, 1, 0, 0, 0, 150, 10, 6, 255]);
     }
 }

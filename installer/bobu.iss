@@ -12,7 +12,7 @@ DisableDirPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-; Windows 10 2004 is the first that can keep a window out of screen captures.
+; Nobody has tried it on anything older.
 MinVersion=10.0.19041
 OutputDir={#Out}
 OutputBaseFilename=Bobu-{#Version}-setup
