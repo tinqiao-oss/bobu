@@ -81,6 +81,54 @@ class Folder:
         return {path.stem: data for path, (_, data) in files.items()}
 
 
+class Databases:
+    """SQLite files that other programs write to. An answer is kept until somebody writes to the file again,
+    because opening one takes much longer than looking whether it changed."""
+
+    TRUSTED = 10
+
+    def __init__(self):
+        self.versions, self.answers = {}, {}
+
+    def look_again(self):
+        """Begin a new round. Files that nobody asked about in the last one are forgotten."""
+        self.answers = {key: answer for key, answer in self.answers.items() if key[0] in self.versions}
+        self.versions = {}
+
+    def version(self, path):
+        """Changes with every commit: a counter in the head of the file, or the head of the index of its
+        write-ahead log. Only these bytes are read, since writers lock others further on. The index is gone
+        once nobody has the file open; then its size and time are right. And every few seconds it changes
+        anyway, in case something was missed."""
+        try:
+            with open_shared(path, 0) as stream:
+                info = os.fstat(stream.fileno())
+                file = stream.read(100), info.st_ino, info.st_size, info.st_mtime_ns
+            try:
+                with open_shared(path.with_name(path.name + "-shm"), 0) as stream:
+                    index = stream.read(48)
+            except FileNotFoundError:
+                index = None
+        except OSError:
+            return None
+        return file, index, time.monotonic() // self.TRUSTED
+
+    def ask(self, path, what, question, *values):
+        """What question(database, *values) returns, from now or from before if nothing changed since."""
+        if path not in self.versions:
+            self.versions[path] = self.version(path)
+        version = self.versions[path], values
+        if version[0] and self.answers.get((path, what), (None,))[0] == version:
+            return self.answers[path, what][1]
+        database = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.2)
+        try:
+            answer = question(database, *values)
+        finally:
+            database.close()
+        self.answers[path, what] = version, answer
+        return answer
+
+
 class Claude:
     name, odd = "claude", False
 
@@ -392,24 +440,26 @@ class Antigravity:
              "parent_conversation_id, agent_name FROM conversation_summaries WHERE last_modified_time > ?")
 
     def __init__(self):
+        self.files = Databases()
         self.models = {}
         self.asking = None
 
     def model(self, path):
         """The model of the last answer. Generations are protobuf: field 1 holds the request, and its field 19 the model."""
         old = self.models.get(path, (None, None))
+
+        def newest(database):
+            last = database.execute("SELECT max(idx) FROM gen_metadata").fetchone()[0]
+            if last is None or last == old[0]:
+                return old
+            # Some hold the whole conversation, so take the newest that is not huge.
+            data = database.execute("SELECT data FROM (SELECT idx, data FROM gen_metadata ORDER BY idx DESC LIMIT 3) "
+                                    "ORDER BY length(data) > 1000000, idx DESC LIMIT 1").fetchone()[0]
+            name = transcript.model_name(field(field(data, 1), 19).decode("utf-8", "replace"), effort=True)
+            return last, name or old[1]
+
         try:
-            database = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.2)
-            try:
-                last = database.execute("SELECT max(idx) FROM gen_metadata").fetchone()[0]
-                if last is not None and last != old[0]:
-                    # Some hold the whole conversation, so take the newest that is not huge.
-                    data = database.execute("SELECT data FROM (SELECT idx, data FROM gen_metadata ORDER BY idx DESC LIMIT 3) "
-                                            "ORDER BY length(data) > 1000000, idx DESC LIMIT 1").fetchone()[0]
-                    name = transcript.model_name(field(field(data, 1), 19).decode("utf-8", "replace"), effort=True)
-                    old = self.models[path] = last, name or old[1]
-            finally:
-                database.close()
+            old = self.models[path] = self.files.ask(path, "model", newest)
         except (sqlite3.Error, TypeError, AttributeError, IndexError):
             pass
         return old[1]
@@ -418,11 +468,8 @@ class Antigravity:
         steps = []
         if path.is_file():
             try:
-                database = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.2)
-                try:
-                    steps = database.execute("SELECT step_type, status FROM steps ORDER BY idx DESC LIMIT 20").fetchall()
-                finally:
-                    database.close()
+                steps = self.files.ask(path, "steps", lambda database: database.execute(
+                    "SELECT step_type, status FROM steps ORDER BY idx DESC LIMIT 20").fetchall())
             except sqlite3.Error as error:
                 self.missing(error)
         else:
@@ -455,22 +502,23 @@ class Antigravity:
 
     def rows(self, now):
         self.odd = False
+        self.files.look_again()
         found, subs, asking, complete = {}, {}, set(), True
         # A question may be old. Look back once at the start, and from then on only while one is open.
         far = self.asking is None or bool(self.asking)
         since = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(now - (ASKED_FOR if far else SILENT)))
         for path in self.indexes():
             try:
-                database = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.2)
-                try:
-                    items = database.execute(self.QUERY, (since,)).fetchall()
-                finally:
-                    database.close()
+                # In whole minutes, or it would be a new question every second.
+                items = self.files.ask(path, "index", lambda database, minute: database.execute(self.QUERY, (minute,)).fetchall(),
+                                       since[:-2] + "00")
             except sqlite3.Error as error:
                 self.missing(error)
                 complete = False
                 continue
             for session, title, cwd, source, modified, asked, busy, parent, agent in items:
+                if str(modified) <= since:
+                    continue
                 # Go writes nanoseconds, which datetime rejects before Python 3.11.
                 modified, asked = (seconds(f"{str(v)[:19]}+00:00") for v in (modified, asked))
                 if not modified:

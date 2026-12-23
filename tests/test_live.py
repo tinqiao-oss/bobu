@@ -277,6 +277,74 @@ class AntigravitySessions(LocalCase):
             self.assertEqual(states(), {"new": "running"})
             self.assertEqual(reader.asking, set())
 
+    def test_how_far_it_looks_back(self):
+        self.add("antigravity", ("asks", "", "", 86410, 86500), ("asked", "", "", 86390, 86500))
+        for name in ("asks", "asked"):
+            self.steps(name, (132, 9))
+        # Not at a full minute.
+        with patch("bobu.proc.any_named", return_value=True):
+            self.assertEqual([r["id"] for r in live.Antigravity().rows(NOW + 5)], ["antigravity:asked"])
+
+    def test_a_file_is_only_opened_again_after_a_change(self):
+        self.add("antigravity", ("run", "Title", "", 9, 80, "", 1))
+        self.steps("run", (15, 3))
+        path = next(self.home.glob(".gemini/*/conversations/run.db"))
+        database = sqlite3.connect(path)
+        database.execute("CREATE TABLE gen_metadata (idx, data)")
+        database.close()
+        clock = patch("time.monotonic", return_value=5)
+        moment = clock.start()
+        self.addCleanup(clock.stop)
+        reader, connect, opened = live.Antigravity(), sqlite3.connect, []
+        states = lambda now=NOW: [r["state"] for r in reader.rows(now)]
+        with patch("sqlite3.connect", side_effect=lambda name, **more: opened.append(name) or connect(name, **more)):
+            # The first round looks further back than the others.
+            for age, more in enumerate((True, True, False, False)):
+                opened.clear()
+                self.assertEqual((states(NOW + age), bool(opened)), (["running"], more))
+            # However it looks, nothing is believed for long.
+            moment.return_value += 10
+            opened.clear()
+            self.assertEqual((states(), bool(opened)), (["running"], True))
+        # Both ways in which a program can write.
+        for mode in ("delete", "wal"):
+            writer = sqlite3.connect(path)
+            writer.execute(f"PRAGMA journal_mode = {mode}")
+            for status, state in ((9, "waiting"), (3, "running")) * 3:
+                writer.execute("UPDATE steps SET status = ?", (status,))
+                writer.commit()
+                with self.subTest(mode=mode, status=status):
+                    self.assertEqual(states(), [state])
+            # While somebody else is writing.
+            writer.execute("BEGIN IMMEDIATE")
+            writer.execute("UPDATE steps SET status = 9")
+            self.assertEqual(states(), ["running"])
+            writer.rollback()
+            writer.close()
+        # Opened, written to and closed between two rounds, which leaves no log behind.
+        for status, state in ((9, "waiting"), (3, "running")):
+            for log in path.parent.glob("run.db-*"):
+                log.unlink()
+            states()
+            time.sleep(0.05)
+            writer = connect(path)
+            writer.execute("UPDATE steps SET status = ?", (status,))
+            writer.commit()
+            writer.close()
+            self.assertEqual(states(), [state])
+        # Another file with the same name and just as many changes.
+        for status in (9, 3):
+            other = connect(self.home / f"{status}.db")
+            other.execute("CREATE TABLE steps (idx, step_type, status)")
+            other.execute("INSERT INTO steps VALUES (0, 15, ?)", (status,))
+            other.commit()
+            other.close()
+        for status, state in ((9, "waiting"), (3, "running")):
+            for log in path.parent.glob("run.db-*"):
+                log.unlink()
+            os.replace(self.home / f"{status}.db", path)
+            self.assertEqual(states(), [state])
+
     def steps_done(self, sid):
         database = sqlite3.connect(next(self.home.glob(f".gemini/*/conversations/{sid}.db")))
         database.execute("UPDATE steps SET status = 3")
@@ -693,20 +761,25 @@ class Models(LocalCase):
         database = sqlite3.connect(path)
         database.execute("CREATE TABLE gen_metadata (idx, data)")
         reader = live.Antigravity()
-        self.assertIsNone(reader.model(path))
+
+        def model():
+            reader.files.look_again()
+            return reader.model(path)
+
+        self.assertIsNone(model())
         for idx, name in enumerate(("gemini-4-neon", "claude-opus-5-5-high")):
             data = b"\x10\x05" + part(1, b"\x08\x96\x01" + part(3, b"x" * 300) + part(19, name.encode()) + part(21, b"Shown"))
             database.execute("DELETE FROM gen_metadata")
             database.execute("INSERT INTO gen_metadata VALUES (?, ?)", (idx, data))
             database.commit()
-            self.assertEqual(reader.model(path), ("Gemini 4 Neon", "Opus 5.5")[idx])
+            self.assertEqual(model(), ("Gemini 4 Neon", "Opus 5.5")[idx])
         # The newest one counts, unless it is huge.
         for idx, name, size in ((2, "gemini-4-neon", 400), (3, "claude-opus-5-5-high", 2_000_000)):
             pad = part(3, b"x" * 300) * (size // 300)
             data = b"\x0a" + varint(len(pad + part(19, name.encode()))) + pad + part(19, name.encode())
             database.execute("INSERT INTO gen_metadata VALUES (?, ?)", (idx, data))
             database.commit()
-            self.assertEqual(reader.model(path), "Gemini 4 Neon")
+            self.assertEqual(model(), "Gemini 4 Neon")
         for broken in (b"\x0a\xff", b"text", None):
             database.execute("INSERT INTO gen_metadata VALUES (9, ?)", (broken,))
             database.commit()

@@ -380,6 +380,10 @@ function show(data) {
   const asleep = view === 'hidden' && !ticking;
   // Start from behind the current edge, which may have changed while hidden.
   if (asleep) Object.assign(now, restAt({ ...data, view: 'hidden' }));
+  // A closed pill that lies still changes its shape at once, like what is in it: gliding costs as much as
+  // reading the state of all agents for half a minute.
+  else if (view === 'pill' && data.view === 'pill' && edge === data.edge
+    && KEYS.every((k) => now[k] === goal[k] && !speed[k])) Object.assign(now, restAt(data));
   ({ view, edge, bounds } = data);
   // While it is dragged it is attached to nothing.
   $('island').dataset.edge = data.dragging ? 'free' : edge;

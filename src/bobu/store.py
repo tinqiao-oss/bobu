@@ -1,5 +1,6 @@
 """Small helpers for reading other programs' files and writing our own. All dates are UTC."""
 
+import functools
 import json
 import os
 import re
@@ -51,25 +52,34 @@ def atomic_json(path, data):
             pass
 
 
+@functools.cache
+def _create_file():
+    """Looking it up takes longer than opening a file."""
+    import ctypes as c
+    from ctypes import wintypes as w
+
+    create = c.WinDLL("kernel32", use_last_error=True).CreateFileW
+    create.argtypes = (w.LPCWSTR, w.DWORD, w.DWORD, c.c_void_p, w.DWORD, w.DWORD, w.HANDLE)
+    create.restype = w.HANDLE
+    return create
+
+
 def _share_everything(path, flags):
     """Python's own open() makes another program's rename or delete fail while we read."""
     import ctypes as c
     import msvcrt
     from ctypes import wintypes as w
 
-    create = c.WinDLL("kernel32", use_last_error=True).CreateFileW
-    create.argtypes = (w.LPCWSTR, w.DWORD, w.DWORD, c.c_void_p, w.DWORD, w.DWORD, w.HANDLE)
-    create.restype = w.HANDLE
     # GENERIC_READ, share read | write | delete, OPEN_EXISTING.
-    handle = create(os.fspath(path), 0x80000000, 7, None, 3, 0x80, None)
+    handle = _create_file()(os.fspath(path), 0x80000000, 7, None, 3, 0x80, None)
     if handle == w.HANDLE(-1).value:
         raise c.WinError(c.get_last_error())
     return msvcrt.open_osfhandle(handle, os.O_RDONLY)
 
 
-def open_shared(path):
+def open_shared(path, buffering=-1):
     """Open another program's file for reading without getting in its way."""
-    return open(path, "rb", opener=_share_everything if sys.platform == "win32" else None)
+    return open(path, "rb", buffering, opener=_share_everything if sys.platform == "win32" else None)
 
 
 def read_json(path, kind=dict):
