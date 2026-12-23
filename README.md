@@ -56,7 +56,7 @@ bobu status
 
 A state is `running`, `waiting`, `done` or `stopped`, or for [reported runs](#report-your-own-runs) `running`, `failed` or `lost`. Finished and failed ones are listed for ten minutes, an unanswered question in Antigravity for up to a day.
 
-A row with running subagents lists them as `subs`, each with a `source` and a `title`. Both a row and a subagent carry a `model` when it is known: the one of the last answer or the one chosen for the session. A reported run is listed there too, under the session that started it, which is found through its parent processes. Antigravity and Codex serve several conversations from one process, so there it goes to the one that was active last. Finished subagents disappear.
+A row with running subagents lists them as `subs`, each with a `source` and a `title`. Both a row and a subagent carry a `model` when it is known: the one of the last answer or the one chosen for the session. A reported run is listed there too, and so are Codex and Claude Code when another agent starts them as a command (`codex exec`, `claude -p`). The session that started them is found through their parent processes. Antigravity and Codex serve several conversations from one process, so there it goes to the one that was active last. Finished subagents disappear.
 
 ## Where the state comes from
 
@@ -94,7 +94,7 @@ Start each command with an absolute path to an executable. On Windows, use an ex
 
 ## Privacy
 
-Bobu never reads credentials and sends nothing anywhere itself. It reads the files above, conversations included, and takes from them only titles (the name of the folder where there is none), what subagents were started for, models, times, states and quotas. A title can reveal what a task is about.
+Bobu never reads credentials and sends nothing anywhere itself. It reads the files above, conversations included, and takes from them only titles (the name of the folder where there is none), what subagents were started for, models, times, states and quotas. To find out who started a command, it looks at the names, start times and parents of running processes. A title can reveal what a task is about.
 
 Its folder holds the last quotas and when they were asked for, the optional `config.json` and the run files that other programs put there. It is `%LOCALAPPDATA%\bobu` on Windows, `~/Library/Application Support/bobu` on macOS and `~/.local/state/bobu` (or in `XDG_STATE_HOME`) on Linux. Set `BOBU_HOME` to move this.
 

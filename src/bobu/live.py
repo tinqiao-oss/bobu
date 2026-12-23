@@ -10,7 +10,8 @@
 - Any other program can report its own runs with one small file each, see Runs.
 
 Subagents are not rows of their own. The row of the session that started them lists those still
-running under "subs".
+running under "subs". So does an agent that another one started as a command: such a row names its
+process while it is read, and the processes above that one tell who it belongs to.
 
 The formats of the first four are not documented. Anything unexpected drops that one session, and
 marks the source as odd if it looks like the format has changed.
@@ -158,7 +159,8 @@ class Claude:
             if state == "done" and info.get("interrupted"):
                 state = "idle"
             title = info.get("title") or clean(data.get("name")) or untitled("Claude", data.get("cwd"))
-            yield row("claude", session, title, state, changed, self.subagents(session, now), info.get("model"))
+            found = row("claude", session, title, state, changed, self.subagents(session, now), info.get("model"))
+            yield {**found, "process": pid} if str(data.get("entrypoint")).startswith("sdk") else found
 
 
 def same_process(started, recorded):
@@ -185,7 +187,7 @@ class Rollout:
         with open_shared(self.path) as stream:
             if self.offset is None:
                 payload = json.loads(stream.readline())["payload"]
-                self.meta = {key: payload.get(key) for key in ("id", "cwd", "source", "parent_thread_id", "agent_nickname")}
+                self.meta = {key: payload.get(key) for key in ("id", "cwd", "source", "timestamp", "parent_thread_id", "agent_nickname")}
                 self.offset = max(stream.tell(), stream.seek(0, 2) - TAIL)
             size = stream.seek(0, 2)
             if size < self.offset:
@@ -341,8 +343,13 @@ class Codex:
             else:
                 continue
             title = transcript.codex_title(self.root, session)
-            yield row("codex", session, title or untitled("Codex", item.meta.get("cwd")), state, since,
-                      in_order(subs.get(session, ())), item.named())
+            found = row("codex", session, title or untitled("Codex", item.meta.get("cwd")), state, since,
+                        in_order(subs.get(session, ())), item.named())
+            if source == "exec":
+                # The first turn begins a few seconds after the process, a resumed session is much older.
+                opened = seconds(item.meta.get("timestamp"))
+                found["process"] = "codex", opened if opened and 0 <= since - opened < 60 else since
+            yield found
 
 
 def field(data, wanted):
@@ -788,6 +795,9 @@ class Runs:
                 yield {**row("run", name, clean(data.get("title")) or "", state, since, model=transcript.model_name(data.get("model"))),
                        "by": clean(data.get("by")) or "", "session": self.session(data)}
 
+    def pids(self):
+        return {run["is"][0]: f"run:{name}" for name, run in self.known.items() if run.get("alive") and run["lost"] is None}
+
     @staticmethod
     def session(data):
         return data["session"] if isinstance(data.get("session"), str) else None
@@ -808,7 +818,7 @@ class Live:
     def __init__(self):
         self.claude, self.codex, self.grok, self.runs = Claude(), Codex(), Grok(), Runs()
         self.sources = [self.runs, self.claude, self.codex, Antigravity(), self.grok]
-        self.odd, self.why = {}, {}
+        self.odd, self.why, self.origins = {}, {}, {}
 
     def agents(self):
         """The agents that were ever used on this computer."""
@@ -818,25 +828,51 @@ class Live:
         """Agents whose files have looked unfamiliar for a while. One read may just catch a write halfway."""
         return [name for name, since in self.odd.items() if now - since >= ODD_FOR]
 
-    def caller(self, run, rows):
-        """The row of the agent session that started this run, if one did."""
-        pids = {**self.claude.pids, **self.grok.pids}
-        for pid, name in self.runs.known.get(run["id"][4:], {}).get("callers") or ():
+    @staticmethod
+    def origin(process):
+        """The process of a row, and those that led to it. Some rows only know the program and when it began."""
+        pid = process if isinstance(process, int) else proc.started_before(*process)
+        return pid, proc.ancestors(pid) if pid else ()
+
+    @staticmethod
+    def caller(child, callers, pids, rows):
+        """The row of the agent session that started this one, if one did."""
+        for pid, name in callers:
             if pid in pids:
                 return next((r for r in rows if r["id"] == pids[pid]), None)
             source = "codex" if name.startswith("codex") else "antigravity" if name.startswith(("agy", "antigravity")) else None
             if source:
                 # One process serves all their conversations, so take the one that was active last.
-                busy = [r for r in rows if r["source"] == source and r["state"] == "running" and r["since"] <= run["since"]]
+                busy = [r for r in rows if r["source"] == source and r["state"] == "running" and r["since"] <= child["since"]
+                        and r["id"] not in pids.values() and r is not child]
                 return max(busy, key=lambda r: r["since"], default=None)
         return None
 
     def nest(self, rows):
-        for run in [r for r in rows if r["source"] == "run" and r["state"] == "running"]:
-            if parent := self.caller(run, rows):
-                parent.setdefault("subs", []).append({"source": "run", "title": run["title"], "by": run["by"],
-                                                    **({"model": run["model"]} if "model" in run else {})})
-                rows.remove(run)
+        """Put what an agent started as a command under the row of that agent."""
+        before, self.origins, children = self.origins, {}, []
+        pids, reports = {**self.claude.pids, **self.grok.pids}, self.runs.pids()
+        for r in rows:
+            if process := r.pop("process", None):
+                key = r["id"], process
+                pid, callers = self.origins[key] = before.get(key) or self.origin(process)
+                pids[pid] = r["id"]
+            elif r["source"] == "run":
+                callers = self.runs.known.get(r["id"][4:], {}).get("callers") or ()
+            else:
+                continue
+            if r["state"] == "running":
+                children.append((r, callers))
+        # The latest first: whoever started it is still in the list then.
+        for child, callers in sorted(children, key=lambda pair: -pair[0]["since"]):
+            parent = self.caller(child, callers, pids if child["source"] == "run" else {**reports, **pids}, rows)
+            if not parent:
+                continue
+            rows.remove(child)
+            # A report already stands for the agent that does its work.
+            if parent["source"] != "run":
+                sub = {key: child[key] for key in ("source", "title", "by", "model") if key in child}
+                parent.setdefault("subs", []).extend([sub, *child.get("subs", ())])
         for r in rows:
             if r.get("subs") and r["state"] in ("idle", "done", "stopped"):
                 r["state"] = "running"

@@ -127,6 +127,13 @@ class CodexSessions(LocalCase):
         self.write("child", (100, "task_started"), source={"subagent": {}})
         self.assertEqual(self.rows(), {"run": ("running", 100), "done": ("done", 50)})
 
+    def test_commands_name_their_process(self):
+        self.write("new", (100, "task_started"), source="exec", timestamp=iso(NOW - 106))
+        self.write("resumed", (100, "task_started"), source="exec", timestamp=iso(NOW - 9000))
+        self.write("window", (100, "task_started"))
+        self.assertEqual({r["id"][6:]: r.get("process") for r in live.Codex().rows(NOW)},
+                         {"new": ("codex", NOW - 106), "resumed": ("codex", NOW - 100), "window": None})
+
     def test_running_subagents_are_listed_under_their_parent(self):
         self.write("a", (100, "task_started"))
         spawned = {"subagent": {"thread_spawn": {"depth": 1}}}
@@ -575,6 +582,56 @@ class Subagents(LocalCase):
         self.assertEqual(self.nested([(8, "agy.exe")], old, new, later),
                          {"antigravity:old": ("running", 0), "antigravity:new": ("running", 1), "antigravity:later": ("running", 0)})
         self.assertEqual(self.nested([(9, "explorer.exe")], dict(claude)), {"run:x": ("running", 0)})
+
+    def started(self, processes, *rows, runs=None):
+        """The processes are pid: (program, start, parent), like those of the real system."""
+        reader = live.Live()
+        reader.claude.pids, reader.runs.known = {7: "claude:a"}, runs or {}
+        reader.sources = [type("Fake", (), {"rows": lambda self, now: [dict(r) for r in rows]})()]
+        table = {pid: (parent, name) for pid, (name, _, parent) in processes.items()}
+        with patch.object(live.proc, "_table", lambda: table), \
+                patch.object(live.proc, "process_started_at", lambda pid: processes[pid][1] if pid in processes else None):
+            return {r["id"]: [sub["source"] for sub in r.get("subs", ())] for r in reader.rows(NOW)}
+
+    def test_an_agent_started_as_a_command_belongs_to_who_started_it(self):
+        claude = live.row("claude", "a", "", "running", NOW - 900)
+        def script(name, age):
+            return {**live.row("codex", name, "", "running", NOW - age), "process": ("codex", NOW - age)}
+        one, two, print_ = script("one", 50), script("two", 49), {**live.row("claude", "p", "", "running", NOW - 40), "process": 22}
+        own = {7: ("claude.exe", NOW - 5000, 1), 8: ("bash.exe", NOW - 99, 7), 20: ("codex.exe", NOW - 52, 8),
+               21: ("codex.exe", NOW - 51, 8), 22: ("claude.exe", NOW - 42, 8)}
+        self.assertEqual(self.started(own, claude, one, two, print_), {"claude:a": ["claude", "codex", "codex"]})
+        # Started by hand, or by a process that is gone.
+        self.assertEqual(self.started({**own, 8: ("bash.exe", NOW - 99, 3)}, claude, one), {"claude:a": [], "codex:one": []})
+        self.assertEqual(self.started({7: own[7]}, claude, one), {"claude:a": [], "codex:one": []})
+        # Codex itself started one, and that one another. A third belongs to Claude.
+        app = {**own, 5: ("codex.exe", NOW - 9000, 1), 21: ("codex.exe", NOW - 51, 20), 20: ("codex.exe", NOW - 90, 5), 23: ("codex.exe", NOW - 70, 8)}
+        chat = live.row("codex", "chat", "", "running", NOW - 95)
+        self.assertEqual(self.started(app, claude, chat, script("one", 89), two, script("three", 69)),
+                         {"claude:a": ["codex"], "codex:chat": ["codex", "codex"]})
+
+    def test_a_script_started_from_git_bash(self):
+        # claude > bash > (gone) > sh > node > codex
+        table = {7: (1, "claude.exe"), 8: (7, "bash.exe"), 10: (99, "sh.exe"), 11: (10, "node.exe"), 20: (11, "codex.exe")}
+        listed = b"""      PID    PPID    PGID     WINPID   TTY         UID    STIME COMMAND
+     1406       1    1406          8  ?         197609 23:41:24 /usr/bin/bash
+S    1411    1406    1406         11  ?         197609 23:41:29 /c/Program Files/nodejs/node
+"""
+        with patch.object(proc, "_table", lambda: table), patch.object(proc, "process_started_at", lambda pid: pid if pid in table else None), \
+                patch.object(proc, "_program", lambda pid: str(self.home / "sh.exe")), patch.object(proc.sys, "platform", "win32"), \
+                patch.object(subprocess, "CREATE_NO_WINDOW", 0, create=True), \
+                patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, listed)):
+            self.assertEqual([pid for pid, _ in proc.ancestors(20)], [11, 10])
+            (self.home / "ps.exe").touch()
+            self.assertEqual([pid for pid, _ in proc.ancestors(20)], [11, 10, 8, 7])
+
+    def test_a_report_stands_for_the_agent_behind_it(self):
+        claude = live.row("claude", "a", "", "running", NOW - 900)
+        run = {**live.row("run", "x", "Review", "running", NOW - 50), "by": "GPT"}
+        codex = {**live.row("codex", "one", "", "running", NOW - 45), "process": ("codex", NOW - 45)}
+        processes = {7: ("claude.exe", NOW - 5000, 1), 9: ("python.exe", NOW - 51, 7), 20: ("codex.exe", NOW - 48, 9)}
+        known = {"x": {"is": (9, NOW - 50), "alive": True, "lost": None, "callers": [(7, "claude.exe")]}}
+        self.assertEqual(self.started(processes, claude, run, codex, runs=known), {"claude:a": ["run"]})
 
     def test_ancestors_of_a_real_process(self):
         child = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)

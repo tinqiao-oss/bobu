@@ -100,6 +100,56 @@ def any_named(starts):
         return True
 
 
+def started_before(name, when):
+    """The process of this program that began last before that time, but not long before."""
+    import subprocess
+
+    try:
+        pids = [pid for pid, (_, program) in _table().items() if program.lower().partition(".")[0] == name]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    born = {pid: process_started_at(pid) for pid in pids}
+    # Some systems only tell full seconds.
+    return max((pid for pid in pids if born[pid] and when - 60 < born[pid] < when + 1), key=born.get, default=None)
+
+
+def _shell_parents(pid):
+    """Git Bash replaces a process when it starts a script, so on Windows the parent of the new one looks
+    gone. The ps next to that shell knows the real ones: {pid: parent}."""
+    import subprocess
+
+    if sys.platform != "win32" or not (path := _program(pid)) or not (ps := Path(path).with_name("ps.exe")).is_file():
+        return {}
+    try:
+        output = subprocess.run([ps, "-e", "-l"], capture_output=True, timeout=2, creationflags=subprocess.CREATE_NO_WINDOW).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    # A letter in front tells that a process is stopped or waits for input.
+    rows = [line.lstrip(b"SIO \t").split(None, 4) for line in output.splitlines()]
+    rows = [[int(value) for value in row[:4]] for row in rows if len(row) == 5 and all(value.isdigit() for value in row[:4])]
+    real = {own: windows for own, _, _, windows in rows}
+    return {windows: real[parent] for _, parent, _, windows in rows if parent in real}
+
+
+def _program(pid):
+    """The path of a running program on Windows."""
+    import ctypes as c
+    from ctypes import wintypes as w
+
+    api = c.WinDLL("kernel32", use_last_error=True)
+    api.OpenProcess.argtypes, api.OpenProcess.restype = (w.DWORD, w.BOOL, w.DWORD), w.HANDLE
+    api.QueryFullProcessImageNameW.argtypes = (w.HANDLE, w.DWORD, w.LPWSTR, c.POINTER(w.DWORD))
+    api.CloseHandle.argtypes = (w.HANDLE,)
+    handle = api.OpenProcess(0x1000, False, pid)
+    if not handle:
+        return None
+    try:
+        path, size = c.create_unicode_buffer(32768), w.DWORD(32768)
+        return path.value if api.QueryFullProcessImageNameW(handle, 0, path, c.byref(size)) else None
+    finally:
+        api.CloseHandle(handle)
+
+
 def ancestors(pid):
     """(pid, program name) of the processes that led to this one, nearest first."""
     import subprocess
@@ -108,13 +158,20 @@ def ancestors(pid):
         table = _table()
     except (OSError, ValueError, subprocess.SubprocessError):
         return []
-    found, born = [], process_started_at(pid)
-    while pid in table and born is not None:
-        pid = table[pid][0]
-        started = process_started_at(pid)
+    chain, found, born, shell = [pid], [], process_started_at(pid), None
+    while pid in table and born is not None and len(found) < 50:
+        parent = table[pid][0]
+        started = process_started_at(parent)
         # A parent that is younger than its child only got the number of the real one.
-        if pid not in table or started is None or started > born + 1 or len(found) > 50:
-            break
+        if parent not in table or started is None or started > born + 1:
+            if shell is not None:
+                break
+            shell = _shell_parents(pid)
+            parent = next((shell[known] for known in reversed(chain) if known in shell), None)
+            started = process_started_at(parent)
+            if parent not in table or parent in chain or started is None:
+                break
+        pid, born = parent, started
+        chain.append(pid)
         found.append((pid, table[pid][1].lower()))
-        born = started
     return found

@@ -56,7 +56,7 @@ bobu status
 
 `state` 有四种：`running` 在跑，`waiting` 在等你，`done` 刚做完（保留十分钟），`stopped` 停下了。[自己上报的任务](#上报自己的任务)另有 `failed` 失败和 `lost` 中途断了，同样保留十分钟。Antigravity 里没回答的提问最多保留一天。
 
-有子智能体在跑的一行会用 `subs` 列出它们，各有 `source` 和 `title`。知道型号时，任务和子智能体都带 `model`：最近一次回答用的，或会话选定的。上报的任务也列在启动它的会话下面，靠父进程查出是谁启动的。Antigravity 和 Codex 用一个进程服务多个对话，这时算给最近活动的那个。做完的子智能体直接消失。
+有子智能体在跑的一行会用 `subs` 列出它们，各有 `source` 和 `title`。知道型号时，任务和子智能体都带 `model`：最近一次回答用的，或会话选定的。上报的任务也列在启动它的会话下面；别的智能体用命令启动的 Codex 和 Claude Code（`codex exec`、`claude -p`）也一样。是谁启动的，靠父进程查出来。Antigravity 和 Codex 用一个进程服务多个对话，这时算给最近活动的那个。做完的子智能体直接消失。
 
 ## 状态从哪来
 
@@ -94,7 +94,7 @@ Codex 通过 `codex app-server` 查询，Antigravity 用 `agy usage --json`，Gr
 
 ## 隐私
 
-Bobu 不读取任何凭据，自己也不向外发送数据。它会读上面说的那些文件，包括对话记录，但只取标题（没有标题时用文件夹名）、子智能体的任务说明、型号、时间、状态和额度。标题可能透露任务主题。
+Bobu 不读取任何凭据，自己也不向外发送数据。它会读上面说的那些文件，包括对话记录，但只取标题（没有标题时用文件夹名）、子智能体的任务说明、型号、时间、状态和额度。为了查出命令是谁启动的，它会看正在运行的进程的名字、启动时间和父进程。标题可能透露任务主题。
 
 本地目录里保存最近一次的额度和查询时间、可选的 `config.json`，以及其他程序放进来的任务文件。位置是 Windows 的 `%LOCALAPPDATA%\bobu`、macOS 的 `~/Library/Application Support/bobu` 和 Linux 的 `~/.local/state/bobu`（或 `XDG_STATE_HOME` 里），可用 `BOBU_HOME` 更改。
 
