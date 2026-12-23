@@ -1,4 +1,5 @@
 //! Runs `bobu feed` in the background and keeps its latest line.
+use crate::log::note;
 use crate::settings::Settings;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, ErrorKind, Write};
@@ -36,7 +37,7 @@ fn command(config: &Option<PathBuf>) -> Option<Vec<String>> {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == ErrorKind::NotFound => return default(),
         Err(e) => {
-            eprintln!("could not read {}: {e}", path.display());
+            note(&format!("could not read the config file: {e}"));
             return None;
         }
     };
@@ -44,7 +45,7 @@ fn command(config: &Option<PathBuf>) -> Option<Vec<String>> {
     let config: Value = match serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes)) {
         Ok(value) => value,
         Err(e) => {
-            eprintln!("invalid JSON in {}: {e}", path.display());
+            note(&format!("invalid JSON in the config file: {e}"));
             return None;
         }
     };
@@ -53,9 +54,20 @@ fn command(config: &Option<PathBuf>) -> Option<Vec<String>> {
     };
     let command = args().filter(|c| !c.is_empty() && c.iter().all(|s| !s.is_empty()));
     if command.is_none() {
-        eprintln!("invalid {}: expected feed to be a non-empty array of non-empty strings", path.display());
+        note("invalid config file: expected feed to be a non-empty array of non-empty strings");
     }
     command
+}
+
+/// What `bobu doctor` says, run the same way as the feed.
+pub fn doctor(config: &Option<PathBuf>) -> String {
+    let Some(mut command) = command(config) else { return "The command of the feed is invalid.".into() };
+    let Some(action) = command.iter_mut().skip(1).find(|a| *a == "feed") else { return "The feed has a command of its own.".into() };
+    *action = "doctor".into();
+    match Command::new(&command[0]).args(&command[1..]).stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW).output() {
+        Ok(out) => String::from_utf8_lossy(if out.status.success() { &out.stdout } else { &out.stderr }).trim().replace('\r', ""),
+        Err(e) => format!("It could not be started: {e}"),
+    }
 }
 
 impl Feed {
@@ -80,14 +92,20 @@ impl Feed {
             .args(&command[1..])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .creation_flags(CREATE_NO_WINDOW)
             .spawn();
         let mut child = match child {
             Ok(child) => child,
-            Err(e) => return eprintln!("could not start {}: {e}", command[0]),
+            Err(e) => return note(&format!("could not start the feed: {e}")),
         };
         *self.input.lock().unwrap() = child.stdin.take();
+        let errors = BufReader::new(child.stderr.take().unwrap());
+        std::thread::spawn(move || {
+            for line in errors.split(b'\n').map_while(Result::ok) {
+                note(&format!("feed: {}", String::from_utf8_lossy(&line).trim_end()));
+            }
+        });
         // A feed that keeps crashing must not keep asking the providers.
         if first {
             self.refresh();

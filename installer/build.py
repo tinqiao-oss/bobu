@@ -6,18 +6,23 @@ to what Bobu uses, so users need no Python of their own.
 
 import argparse
 import os
+import platform
 import re
 import shutil
 import subprocess
 import sys
+import urllib.request
 import zipfile
 from pathlib import Path
+
+from licenses import collect
 
 REPO = Path(__file__).resolve().parents[1]
 OUT = REPO / "build" / "installer"
 VERSION = re.search(r'^__version__ = "(.+)"', (REPO / "src/bobu/__init__.py").read_text(encoding="utf-8"), re.M)[1]
 SKIP = {"test", "idlelib", "tkinter", "turtledemo", "ensurepip", "venv", "lib2to3", "pydoc_data", "site-packages", "__pycache__",
         "distutils", "msilib", "unittest", "curses", "dbm", "multiprocessing", "asyncio", "xmlrpc", "wsgiref"}
+PARTS = f"https://raw.githubusercontent.com/python/cpython/v{platform.python_version()}/Doc/license.rst"
 BINARIES = ("_ctypes.pyd", "_sqlite3.pyd", "sqlite3.dll", "select.pyd", "_socket.pyd")
 
 
@@ -31,6 +36,9 @@ def runtime(folder):
     for ffi in (base / "DLLs").glob("libffi-*.dll"):
         shutil.copy2(ffi, folder)
     shutil.copy2(next(base.glob("LICENSE*")), folder / "PYTHON-LICENSE.txt")
+    # That of the software which is a part of Python itself, such as libffi, is only in its documentation.
+    with urllib.request.urlopen(PARTS, timeout=60) as page:
+        (folder / "PYTHON-PARTS-LICENSES.txt").write_bytes(page.read())
     library = base / "Lib"
     with zipfile.ZipFile(folder / f"python{digits}.zip", "w", zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(library.rglob("*.py")):
@@ -65,6 +73,10 @@ def main():
     runtime(OUT / "files/runtime")
     shutil.copy2(args.exe, OUT / "files/Bobu.exe")
     shutil.copy2(REPO / "LICENSE", OUT / "files/LICENSE.txt")
+    (OUT / "files/THIRD-PARTY-LICENSES.txt").write_text(collect(), encoding="utf-8")
+    # Rust's own library comes with a list for exactly this.
+    rust = subprocess.run(["rustc", "--print", "sysroot"], cwd=REPO / "desktop", check=True, capture_output=True, text=True).stdout.strip()
+    shutil.copy2(Path(rust) / "share/doc/rust/COPYRIGHT-library.html", OUT / "files/RUST-LICENSES.html")
     subprocess.run([iscc, "/Qp", f"/DVersion={VERSION}", f"/DOut={OUT}", str(REPO / "installer/bobu.iss")], check=True)
     print(next(OUT.glob("*.exe")))
 

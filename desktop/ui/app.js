@@ -52,9 +52,6 @@ let fitted = {};
 // An agent that begins to work lights up, once: when that was, and since when the others are at rest.
 // Who was away for less than this has only flickered.
 const lit = {}, rest = {}, LIGHT = 550, FLICKER = 2000;
-// Quotas that were read. One whose week has just ended has no value until it is read again.
-const known = new Set();
-
 // Name, logo, how the `by` of a reported run mentions it, and what the logo already says of a model.
 const AGENTS = {
   claude: ['Claude', 'claude', /claude/i],
@@ -225,8 +222,8 @@ function badge(agent, rows, pool) {
     // Every update builds new elements; this keeps the movement where it was.
     box.style.setProperty('--age', `${-age}ms`);
   }
-  // Without a weekly quota there is none to draw.
-  if (known.has(agent)) box.append(el('span', 'num', pool ? `${Math.round(pool.left)}` : '—'), meter(pool, style.rings[0]));
+  // Without a weekly quota there is none to draw. One whose week has just ended is null until it is read again.
+  if (pool !== undefined) box.append(el('span', 'num', pool ? `${Math.round(pool.left)}` : '—'), meter(pool, style.rings[0]));
   if (on > 1) box.append(el('b', 'count', `${on}`));
   unit.append(box);
   // Rows come sorted by urgency.
@@ -271,7 +268,6 @@ function render({ edge, data, lang, hidden, taken }) {
   // Agents that were never used here stay away, unless there are none at all.
   const used = agents.filter((k) => data?.agents?.includes(k) || rows.some((r) => agentOf(r) === k));
   const mine = used.length ? used : agents;
-  for (const key of Object.keys(data?.quota ?? {})) known.add(key);
   const running = rows.filter((r) => r.state === 'running');
   if (data) for (const k of agents) light(k, running.some((r) => agentOf(r) === k), performance.now());
   const top = rows.find((r) => r.state !== 'running');
@@ -317,7 +313,7 @@ function render({ edge, data, lang, hidden, taken }) {
   $('running').replaceChildren(...items, ...note);
 
   // Without a weekly limit, for example with an API key, there is no quota to show.
-  const pools = POOLS.filter(([key]) => mine.includes(key.split('_')[0]) && known.has(key));
+  const pools = POOLS.filter(([key]) => mine.includes(key.split('_')[0]) && data?.quota[key] !== undefined);
   $('panel').classList.toggle('bare', !pools.length);
   [$('left').textContent, $('resets').textContent] = [t.left, t.resets];
   $('quota').className = pools.length > 4 ? 'dense' : '';

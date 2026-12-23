@@ -115,6 +115,12 @@ def claude_reset(text, now):
 
 def parse_claude(text, now=None):
     found = re.search(r"Current week \(all models\): (\d+(?:\.\d+)?)% used(?:[^\n]*?\bresets ([^\n]*))?", text)
+    if not found and "Total cost:" in text:
+        # What it says instead with an API key or another maker's models. They have no weekly limit.
+        return {}
+    if not found and "using your" in text and "% used" not in text:
+        # A subscription, but it could not find out, for example without a connection.
+        raise OSError("Claude could not read the quota")
     if not found:
         raise ValueError("Missing the weekly line")
     return {"claude": pool(100 - float(found[1]), claude_reset(found[2] or "", now or time.time()))}
@@ -128,6 +134,12 @@ def unreadable_since(provider):
     """When an answer could last not be understood, or 0. A newer reading overrules it."""
     found = (read_json(path(provider)) or {}).get("unreadable")
     return found if number(found) else 0
+
+
+def attempts():
+    """When each provider was last asked."""
+    found = read_json(state_dir() / "quota/attempts.json") or {}
+    return {name: at for name, at in found.items() if number(at)}
 
 
 def read_quotas():
@@ -224,6 +236,18 @@ def _command(provider, cmd):
     return args
 
 
+def command_kind(provider, config=None):
+    """How the command would be found, without saying where it is."""
+    try:
+        cmd = _override(provider, config)
+    except (OSError, ValueError, RecursionError) as error:
+        return f"invalid config file ({type(error).__name__})"
+    try:
+        return "switched off" if cmd is None else "from the config file" if cmd else _command(provider, cmd) and "found"
+    except FileNotFoundError:
+        return "not found"
+
+
 def binary(provider, config=None):
     return _command(provider, _override(provider, config))
 
@@ -245,6 +269,8 @@ def rpc(process):
             if not isinstance(response, dict) or "method" in response:
                 continue
             if response.get("id") == request_id:
+                if "authentication required" in str(response.get("error")):
+                    return None
                 if "error" in response:
                     raise ValueError("RPC error")
                 return response["result"]
@@ -252,7 +278,9 @@ def rpc(process):
 
     send("initialize", 1, clientInfo={"name": "bobu", "version": __version__})
     send("initialized")
-    return understand(parse_codex, send("account/rateLimits/read", 2))
+    limits = send("account/rateLimits/read", 2)
+    # Without a ChatGPT login, as with an API key or another maker's models, there is no weekly limit.
+    return {} if limits is None else understand(parse_codex, limits)
 
 
 def stop_tree(process):
@@ -369,12 +397,10 @@ def refresh_quota(provider, config=None):
         if cmd is None:
             return "Disabled"
         with _GATE:
-            attempts = read_json(state_dir() / "quota/attempts.json") or {}
-            now = time.time()
-            if number(attempts.get(provider)) and 0 <= now - attempts[provider] < COOLDOWN:
+            now, asked = time.time(), attempts()
+            if 0 <= now - asked.get(provider, 0) < COOLDOWN:
                 return "Cooldown active"
-            attempts[provider] = now
-            atomic_json(state_dir() / "quota/attempts.json", attempts)
+            atomic_json(state_dir() / "quota/attempts.json", {**asked, provider: now})
         command = _command(provider, cmd)
         at, pools = time.time(), _run(provider, command)
         data = {"at": at, "pools": pools}

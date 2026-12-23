@@ -11,7 +11,7 @@ from .store import clean, open_shared
 
 _CACHE = {}
 _EFFORT = re.compile(r"(-(t|tiered))?(-(minimal|low|medium|high|xhigh|max))?$")
-_UPPER = ("gpt", "glm")
+_NAMES = {"gpt": "GPT", "glm": "GLM", "deepseek": "DeepSeek"}
 
 
 def model_name(value, effort=False):
@@ -23,7 +23,7 @@ def model_name(value, effort=False):
     if effort:
         value = _EFFORT.sub("", value)
     value = re.sub(r"(?<=-)(\d{1,2})-(\d{1,2})(?=-|$)", r"\1.\2", value.removeprefix("claude-"))
-    words = [w.upper() if w in _UPPER else w[:1].upper() + w[1:] for w in value.split("-") if w]
+    words = [_NAMES.get(w, w[:1].upper() + w[1:]) for w in value.split("-") if w]
     return " ".join(words)[:40] or None
 
 

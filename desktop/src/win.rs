@@ -7,9 +7,11 @@ use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::Globalization::*;
 use windows_sys::Win32::Media::Audio::*;
 use windows_sys::Win32::System::Registry::*;
+use windows_sys::Win32::System::SystemInformation::GetSystemTime;
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::HiDpi::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 /// A window or event handle that may cross threads.
@@ -183,6 +185,18 @@ pub fn fullscreen_in_front(own: HWND) -> bool {
     let mut r: RECT = unsafe { std::mem::zeroed() };
     unsafe { GetWindowRect(GetForegroundWindow(), &mut r) };
     fullscreen(&screen_at((r.left + r.right) / 2, (r.top + r.bottom) / 2, (1.0, 0.0)), own)
+}
+
+/// Open a page in the browser or a file in its usual program.
+pub fn open(what: &str) {
+    unsafe { ShellExecuteW(null_mut(), null(), wide(what).as_ptr(), null(), null(), SW_SHOWNORMAL) };
+}
+
+/// Now, in UTC.
+pub fn time() -> String {
+    let mut t: SYSTEMTIME = unsafe { std::mem::zeroed() };
+    unsafe { GetSystemTime(&mut t) };
+    format!("{}-{:02}-{:02} {:02}:{:02}:{:02}Z", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
 }
 
 /// Returns at once. Windows reads the sound while it plays, so it has to stay in memory.

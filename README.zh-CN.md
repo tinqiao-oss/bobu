@@ -1,23 +1,38 @@
 # Bobu
 
-一眼看清本机上哪个编程智能体在等你、哪些任务在跑、每周额度够不够用。支持 Claude Code、OpenAI Codex、Google Antigravity 和 Grok Build。
+[English](README.md) · 中文
 
-不装钩子，也不改这些工具的任何配置。分两部分：
+Windows 桌面上的一个小窗，一眼看清哪个编程智能体在等你、哪些任务在跑、这周的额度够不够用。
 
-- `bobu` 是 Python 包，负责读取状态，需要 Python 3.10 或更高版本，没有其他依赖。
-- [桌面小窗](desktop/README.md)负责显示，目前只支持 Windows。
+![小窗在 Claude 开始干活时亮起来，提示 Antigravity 在等你，再展开成任务和额度面板](docs/bobu.zh.gif)
 
-## 在 Windows 上安装
+- **四家放在一起看**：Claude Code、OpenAI Codex、Google Antigravity 和 Grok Build，连同它们的子智能体。
+- **这周够不够用**：每条额度上的刻度，是离重置还剩多少时间。超出刻度的绿色是富余，刻度前面的黄色是用快了的部分。
+- **不打扰，也不外传**：不装钩子，不改这些工具的配置，不读登录凭据，不向外发送任何数据。
+- **很轻**：收起时不动，只有某家开始跑时图标弹一下。有四种风格，深色浅色都有，支持中文和英文。
 
-安装包自带运行环境，不需要另装 Python，也不需要管理员权限，安装时可以选择开机自动启动。它没有签名，Windows 可能提示「未知发布者」。生成安装包需要 [Rust](https://rustup.rs) 和 [Inno Setup 6](https://jrsoftware.org/isdl.php)：
+![四种风格：简洁、仪表、刘海、圆片](docs/styles.zh.png)
 
-```sh
-python installer/build.py
-```
+## 安装
 
-运行这个脚本的 Python 会被打包进去。卸载时保留最近的额度和设置。
+到[最新版本](https://github.com/tinqiao-oss/bobu/releases/latest)下载安装程序，双击运行。支持 64 位的 Windows 11，以及 2004 版以后的 Windows 10，不需要另装 Python，也不需要管理员权限。
+
+它目前没有签名。Windows 可能提示「未知发布者」，点「更多信息」，再点「仍要运行」；开了「智能应用控制」的电脑可能直接拦下。每个版本都由 GitHub 用这里的源码[自动打包](.github/workflows/build.yml)，旁边的 `SHA256SUMS.txt` 是校验值。
+
+鼠标停在小窗上，或按 `Ctrl+Alt+G`，就会展开。其他设置都在托盘图标的菜单里，详见[使用说明](desktop/README.zh-CN.md)。
+
+- Bobu 不会自己检查更新。菜单里的「检查更新」会打开下载页。
+- Claude Code 和 Codex 用 API 密钥，或接 DeepSeek、Kimi、GLM 等其他模型时也能用：小窗显示实际的型号，不显示额度。
+- 看不到在 WSL、容器或另一台电脑里跑的智能体。
+- 卸载时保留最近的额度和设置。
+
+## 遇到问题
+
+菜单里的「反馈问题」会把哪些正常、哪些不正常写成一个文本文件并打开。里面不应该有任务标题、文件夹或名字，但附到[问题反馈](https://github.com/tinqiao-oss/bobu/issues/new)之前请先看一眼。也请写上相关智能体的版本号，因为它们更新时常会改动 Bobu 读取的文件。
 
 ## 不用小窗时
+
+读取状态的部分是一个 Python 包，需要 Python 3.10 或更高版本，没有其他依赖，在 macOS 和 Linux 上也能用。
 
 ```sh
 python -m pip install .
@@ -26,6 +41,7 @@ bobu status
 
 - `bobu status` 以 JSON 输出当前状态。
 - `bobu feed` 在状态有变化时输出一行 JSON，标准输入关闭时退出，桌面小窗用的就是它。向它的标准输入写入 `refresh`，会刷新超过十分钟的额度；写 `refresh claude codex` 就只刷新这两家的。
+- `bobu doctor` 列出哪些正常、哪些不正常，反馈问题时用。
 - `bobu refresh-quota [claude|codex|antigravity|grok]` 通过官方命令行工具查询当前额度。
 
 ```json
@@ -47,7 +63,7 @@ bobu status
 - Claude Code：从 `~/.claude/sessions/*.json` 读取忙碌、等待你和空闲状态。
 - Codex：从会话记录读取任务的开始与结束，以及周额度，再从它自己的会话索引找出接着聊的旧会话。它不记录是否在等待批准，等待时仍显示为在跑。
 - Antigravity：从会话索引读取最后活动时间和是否还有东西在跑，从对话自己的数据库读取最后几步的状态。没有给出完整回复就结束的，比如被取消或出错，显示为停下。
-- Grok：从 `~/.grok/active_sessions.json` 读取打开着的会话，Grok 1 的每一轮开始与结束、等待批准和向你提问，从会话的 `events.jsonl` 读取。Grok 2 的每一轮从 `~/.grok/logs/unified.jsonl` 读取，等待批准和提问从它后台服务的日志读取；MCP 工具在等批准时仍显示为在跑。用 `-p` 运行的不显示。
+- Grok：从 `~/.grok/active_sessions.json` 读取打开着的会话，Grok 1 的每一轮开始与结束、等待批准和向你提问，从会话的 `events.jsonl` 读取。Grok 2 的每一轮从 `~/.grok/logs/unified.jsonl` 读取，等待批准和提问从它后台服务的日志读取，写文件超过三秒就算在等批准；MCP 工具在等批准时仍显示为在跑。用 `-p` 运行的不显示。
 
 这些记录的格式都没有官方文档，工具升级后可能失效。读不懂时会写进 `unreadable`：`state` 是状态文件连续一分钟对不上的工具，`quota` 是最近一次额度答复认不出的工具（最多报两周，因为账号可能换成了没有周额度的）。格式没变、只是意思变了的，发现不了。额度里的 `at` 是读到它的时间。
 
@@ -68,7 +84,7 @@ bobu status
 
 Codex 通过 `codex app-server` 查询，Antigravity 用 `agy usage --json`，Grok 用 `grok usage --json`，Claude 用 `claude -p "/usage"`，不调用模型。登录由这些工具自己处理，它们可能会连接各自的服务。每家最多五分钟查一次，失败也算一次。查询失败时保留上次的数值。
 
-如需改用其他可执行文件或包装脚本，可在[隐私](#隐私)一节的目录里放一个可选的 `config.json`。`bobu feed` 和 `bobu refresh-quota` 也支持 `--config <路径>` 来强制要求指定的配置文件。
+如需改用其他可执行文件或包装脚本，可在[隐私](#隐私)一节的目录里放一个可选的 `config.json`。`bobu feed`、`bobu refresh-quota` 和 `bobu doctor` 也支持 `--config <路径>` 来强制要求指定的配置文件。
 
 ```json
 {"commands": {"claude": ["/absolute/path/to/wrapper", "--flag"], "codex": null}}
@@ -78,10 +94,14 @@ Codex 通过 `codex app-server` 查询，Antigravity 用 `agy usage --json`，Gr
 
 ## 隐私
 
-Bobu 不读取任何凭据，自己也不向外发送数据。对话内容只用到标题、时间和是否被打断。标题可能透露任务主题。
+Bobu 不读取任何凭据，自己也不向外发送数据。它会读上面说的那些文件，包括对话记录，但只取标题（没有标题时用文件夹名）、子智能体的任务说明、型号、时间、状态和额度。标题可能透露任务主题。
 
-本地目录里保存最近一次的额度、可选的 `config.json`，以及其他程序放进来的任务文件。位置是 Windows 的 `%LOCALAPPDATA%\bobu`、macOS 的 `~/Library/Application Support/bobu` 和 Linux 的 `~/.local/state/bobu`，可用 `BOBU_HOME` 更改。
+本地目录里保存最近一次的额度和查询时间、可选的 `config.json`，以及其他程序放进来的任务文件。位置是 Windows 的 `%LOCALAPPDATA%\bobu`、macOS 的 `~/Library/Application Support/bobu` 和 Linux 的 `~/.local/state/bobu`（或 `XDG_STATE_HOME` 里），可用 `BOBU_HOME` 更改。
 
 ## 开发与许可
 
-运行 `python -m pytest`。测试使用独立的主目录和模拟的查询结果。采用 [MIT 许可证](LICENSE)。
+运行 `python -m pytest`，在 `desktop` 里运行 `cargo test`。测试使用独立的主目录和模拟的查询结果。
+
+`python installer/build.py` 生成安装包，需要 [Rust](https://rustup.rs) 和 [Inno Setup 6](https://jrsoftware.org/isdl.php)，运行这个脚本的 Python 会被打包进去。推送 `v0.2.0` 这样的标签，GitHub 就会打包并准备好一个版本。
+
+采用 [MIT 许可证](LICENSE)。Bobu 与 Anthropic、OpenAI、Google 和 xAI 没有关系，使用它们的名字和图标只是为了说明指的是哪个产品。

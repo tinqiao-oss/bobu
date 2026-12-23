@@ -5,7 +5,9 @@ import os
 import re
 import sys
 import tempfile
+import traceback
 from datetime import datetime, timezone
+from pathlib import Path
 
 _FRACTION = re.compile(r"\.(\d+)")
 _EMAIL = re.compile(r"[^\s/\\]+@[^\s/\\]+\.[A-Za-z]{2,}")
@@ -26,6 +28,12 @@ def clean(value):
     if isinstance(value, str) and not _EMAIL.search(value) and value.isprintable():
         return value[:1024] or None
     return None
+
+
+def trace(error):
+    """What went wrong and where, without the message, which may quote a path or a title."""
+    files = [(Path(step.filename), step.lineno) for step in traceback.extract_tb(error.__traceback__)]
+    return f"{type(error).__name__} at " + ", ".join(f"{file.name}:{line}" for file, line in files if file.parent.name == "bobu")
 
 
 def atomic_json(path, data):

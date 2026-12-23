@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from bobu import cli, feed, quota, store
+from bobu import cli, doctor, feed, live, quota, store
 from support import LocalCase
 
 
@@ -189,12 +189,64 @@ sys.exit(subprocess.run([sys.executable, "-I", "-S", *sys.argv[1:]],
             output.assert_called_once_with("claude: OK")
         self.assertEqual(quota.read_quotas()["claude"][0]["claude"]["left"], 85)
 
+    def test_doctor_names_no_folder_title_or_account(self):
+        store.atomic_json(self.config, {"commands": {"codex": [sys.executable, "secret"], "grok": None}})
+        for name in ("claude/projects", "claude/sessions", "codex/sessions"):
+            (self.home / f".{name}").mkdir(parents=True)
+        (self.home / f".claude/sessions/{os.getpid()}.json").write_text(json.dumps(
+            {"sessionId": "secret-1", "status": "busy", "pid": os.getpid(), "cwd": "C:/secret", "name": "secret",
+             "statusUpdatedAt": time.time() * 1000, "startedAt": 0}), encoding="utf-8")
+        quota.atomic_json(quota.path("codex"), {"at": time.time() - 7300, "pools": {"codex": {"left": 5, "resets": None}}, "unreadable": time.time()})
+        store.atomic_json(self.root / "quota/attempts.json", {"codex": time.time() - 180, "grok": "x"})
+        with patch("builtins.print") as output, patch.object(quota, "_start") as spawn:
+            self.assertEqual(cli.main(["doctor", "--config", str(self.config)]), 0)
+            spawn.assert_not_called()
+        text = output.call_args.args[0]
+        self.assertIn("codex: idle; quota read 2 h ago; asked 3 min ago; answer not understood 0 min ago; command: from the config file", text)
+        self.assertRegex(text, "claude: .*; quota never read; command: not found")
+        self.assertIn("grok: not used here", text)
+        for private in ("secret", str(self.home), self.home.name, Path.home().name):
+            self.assertNotIn(private, text)
+        self.assertIn("command: invalid config file (JSONDecodeError)", self.with_config("{"))
+        self.assertIn("command: invalid config file (FileNotFoundError)", doctor.report(str(self.home / "none")))
+        quota.atomic_json(quota.path("claude"), {"at": time.time(), "pools": {}})
+        self.assertIn("no weekly limit read 0 min ago", doctor.report())
+
+    def with_config(self, text):
+        self.config.write_text(text, encoding="utf-8")
+        return doctor.report()
+
+    def test_an_error_is_told_without_its_message(self):
+        with patch.object(live.Claude, "rows", side_effect=KeyError("C:/secret")), patch.object(live.Claude, "present", return_value=True):
+            text = doctor.report()
+        self.assertRegex(text, r"claude: idle; state unreadable: KeyError at .*live\.py:\d+")
+        self.assertNotIn("secret", text)
+        def in_a_thread(config):
+            thread = threading.Thread(target=quota.pool, args=("secret", 0))
+            thread.start()
+            thread.join()
+
+        for action, broken, target in (("feed", OSError("C:/secret"), (cli, "feed")), ("doctor", OSError("C:/secret"), (doctor, "report")),
+                                       ("feed", in_a_thread, (cli, "feed"))):
+            with patch.object(*target, side_effect=broken), patch("builtins.print") as output, patch.object(threading, "excepthook"):
+                self.assertEqual(cli.main([action]), None if broken is in_a_thread else 1)
+            self.assertRegex(output.call_args.args[0], r"^(OSError at .*cli|ValueError at quota)\.py:\d+")
+            self.assertNotIn("secret", output.call_args.args[0])
+
+    def test_the_island_hears_about_failed_quotas_but_not_about_missing_tools(self):
+        for problem, heard in (("Timed out. Check the official CLI.", 1), ("Cooldown active", 0), (None, 0),
+                               ("Failed (FileNotFoundError). Check the official CLI.", 0),
+                               ("Failed (FileNotFoundError). Check the config file.", 1)):
+            with patch.object(feed, "refresh_quota", return_value=problem), patch("builtins.print") as output:
+                feed.ask("claude")
+            self.assertEqual(output.call_count, heard, problem)
+
     def test_feed_config(self):
         with patch.object(cli, "feed") as stream:
             cli.main(["feed", "--config", "settings.json"])
             stream.assert_called_once_with(config="settings.json")
         with patch.object(feed.threading, "Thread") as thread:
-            feed.refresh({}, 1, config="settings.json")
+            feed.refresh({}, time.time(), config="settings.json")
             self.assertEqual([c.kwargs["kwargs"] for c in thread.call_args_list],
                              [{"config": "settings.json"}] * len(quota.PROVIDERS))
 
@@ -295,6 +347,19 @@ for method in ("initialize", "initialized", "account/rateLimits/read"):
             with self.subTest(provider=provider, output=output):
                 store.atomic_json(quota.path(provider), {"at": 1, "pools": {provider: {"left": 5, "resets": None}}})
                 self.assertEqual(self.refreshed(provider, output), (False, True))
+
+    def test_an_account_without_a_weekly_limit(self):
+        old = {"left": 95, "resets": None}
+        refused = '{"id": 1, "result": {}}\n{"id": 2, "error": {"code": -32600, "message": "chatgpt authentication required to read rate limits"}}'
+        for provider, output in (("claude", "Total cost:            $0.0000\nTotal duration (API):  0s"), ("codex", refused)):
+            with self.subTest(provider=provider):
+                store.atomic_json(quota.path(provider), {"at": 1, "pools": {provider: old}})
+                self.assertEqual(self.refreshed(provider, output), (True, False))
+                self.assertEqual(quota.read_quotas()[provider][0], {})
+        # Offline, it only tells which account it uses.
+        store.atomic_json(quota.path("claude"), {"at": 1, "pools": {"claude": old}})
+        self.assertEqual(self.refreshed("claude", "You are currently using your subscription to power your Claude Code usage"), (False, False))
+        self.assertEqual(quota.read_quotas()["claude"][0], {"claude": old})
 
     def test_failed_refresh_keeps_the_old_value_and_cools_down(self):
         pools = {"codex": {"left": 20, "resets": None}}

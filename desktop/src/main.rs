@@ -4,6 +4,7 @@
 
 mod feed;
 mod island;
+mod log;
 mod settings;
 mod sound;
 mod win;
@@ -24,6 +25,8 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, Wry};
 const WINDOW: (f64, f64) = (PANEL.0 + 2.0 * MARGIN, PANEL.1 + 2.0 * MARGIN);
 /// Of the entry in the list of programs that start with Windows.
 const NAME: &str = "Bobu";
+const HOME: &str = "https://github.com/tinqiao-oss/bobu";
+const ERRORS: &str = "errors.txt";
 const HIDE_ANIMATION: Duration = Duration::from_millis(600);
 /// The pill always shows quotas, so they are asked for now and then without being opened.
 const REFRESH_EVERY: Duration = Duration::from_secs(30 * 60);
@@ -90,7 +93,7 @@ fn save(app: &AppHandle, name: &str, v: &Value) {
     let Some(file) = file(app, name) else { return };
     let done = std::fs::create_dir_all(file.parent().unwrap()).and_then(|_| std::fs::write(&file, v.to_string()));
     if let Err(e) = done {
-        eprintln!("could not save {name}: {e}");
+        log::note(&format!("could not save {name}: {e}"));
     }
 }
 
@@ -142,8 +145,36 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     menu.append(&plain("language", ["切换到中文", "Switch to English"])?)?;
     menu.append(&check("start".into(), ["Start with Windows", "开机自动启动"][l], win::starts_with_windows(NAME))?)?;
     menu.append(&plain("reset", ["Move back to the top", "回到屏幕顶部中间"])?)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&plain("update", [concat!("Look for a newer version than ", env!("CARGO_PKG_VERSION")),
+                                  concat!("检查更新（现在是 ", env!("CARGO_PKG_VERSION"), "）")])?)?;
+    menu.append(&plain("report", ["Report a problem", "反馈问题"])?)?;
     menu.append(&plain("quit", ["Quit", "退出"])?)?;
     Ok(menu)
+}
+
+/// Write down what helps with a bug report and open it, so that the user sees all of it before sending it.
+fn report(app: &AppHandle) {
+    let shared = app.state::<Shared>();
+    let settings = shared.settings.lock().unwrap().clone();
+    let shown = shared.payload.lock().unwrap().clone();
+    let intro = ["Please add this to your report. It should hold no titles, folders or names; have a look before you send it.",
+                 "反馈问题时请附上这些内容。里面不应该有任务标题、文件夹或名字，发送前请先看一眼。"][settings.chinese as usize];
+    let errors = file(app, ERRORS).map(|f| log::last(&f, 40)).unwrap_or_default().join("\n");
+    let text = format!(
+        "{intro}\n{HOME}/issues/new\n\nBobu {}, WebView2 {}\nsettings {}\nedge {}, pill {}, taken {}\n{:?}\n\n{}\n\n{}\n",
+        env!("CARGO_PKG_VERSION"), tauri::webview_version().unwrap_or_else(|e| e.to_string()), settings.write(), shown["edge"], shown["pill"],
+        shown["taken"], win::screen_at(0, 0, settings.size()), feed::doctor(&file(app, "config.json")),
+        if errors.is_empty() { "No errors." } else { &errors },
+    );
+    let home = std::env::var("USERPROFILE").unwrap_or_default();
+    let Some(file) = file(app, "report.txt") else { return };
+    // Older editors take a file without this mark for something else than UTF-8.
+    match std::fs::create_dir_all(file.parent().unwrap())
+        .and_then(|_| std::fs::write(&file, format!("\u{feff}{}", log::anonymous(&text, &home).replace('\n', "\r\n")))) {
+        Ok(()) => win::open(&file.to_string_lossy()),
+        Err(e) => log::note(&format!("could not save the report: {e}")),
+    }
 }
 
 fn chosen(app: &AppHandle, id: &str) {
@@ -151,10 +182,16 @@ fn chosen(app: &AppHandle, id: &str) {
     match id {
         "start" => {
             if !win::start_with_windows(NAME, !win::starts_with_windows(NAME)) {
-                eprintln!("could not change the start with Windows");
+                log::note("could not change the start with Windows");
             }
         }
         "reset" => shared.reset.store(true, Relaxed),
+        // Bobu itself asks nobody.
+        "update" => win::open(&format!("{HOME}/releases/latest")),
+        "report" => {
+            let app = app.clone();
+            std::thread::spawn(move || report(&app));
+        }
         "quit" => app.exit(0),
         _ => {
             let mut settings = shared.settings.lock().unwrap();
@@ -169,7 +206,7 @@ fn chosen(app: &AppHandle, id: &str) {
     }
     let done = menu(app).and_then(|m| app.tray_by_id("main").map_or(Ok(()), |tray| tray.set_menu(Some(m))));
     if let Err(e) = done {
-        eprintln!("could not renew the menu: {e}");
+        log::note(&format!("could not renew the menu: {e}"));
     }
 }
 
@@ -327,6 +364,7 @@ fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![state, fit, open_menu])
         .setup(move |app| {
+            log::start(file(app.handle(), ERRORS));
             let saved = load(app.handle(), "settings.json").unwrap_or_default();
             let settings = Arc::new(Mutex::new(Settings::read(&saved, win::speaks_chinese())));
             app.manage(Shared {

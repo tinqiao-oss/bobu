@@ -1,9 +1,11 @@
 # Bobu desktop island
 
+English · [中文](README.zh-CN.md)
+
 A small island on the desktop. It shows which agent waits for you, what just
 finished, what is running and how much of each weekly quota is left. Windows only for now.
 
-It runs `bobu feed`, which changes no agent configuration. The [installer](../README.md#install-on-windows) brings
+It runs `bobu feed`, which changes no agent configuration. The [installer](../README.md#install) brings
 that along. Without it, if `bobu` is not on `PATH`, name the command in `%APPDATA%\dev.bobu.desktop\config.json`:
 
 ```json
@@ -31,7 +33,7 @@ an agent's state or quota can no longer be read, usually because an update chang
   - The logo is bright while that agent works, with a number when several of its conversations do. Otherwise it is grey.
     It springs up once when the agent begins.
   - Small logos with a number next to an agent are the subagents it is running, by who does the work.
-  - The ring or bar is the weekly quota left. Without one, as with an API key or Grok before version 2, there is none.
+  - The ring or bar is the weekly quota left. Without one, as with an API key, models of others or Grok before version 2, there is none.
   - A dot shows that it waits for you (orange), or for ten minutes that it finished (green), that a
     [reported run](../README.md#report-your-own-runs) failed or was cut off (red), or that it stopped
     without a complete reply (yellow, Antigravity and Grok only: failed, for example).
@@ -40,7 +42,7 @@ an agent's state or quota can no longer be read, usually because an update chang
 - In the open panel, the logos of running tasks move. It names the model of each task, and of its subagents while there is a free line. Otherwise it only counts them.
   It leaves out what the logo says already: `6.3 Astra`, `Neon`.
 - It hides from full-screen windows and does not open while a mouse button is held.
-- An agent that was never used on this computer is left out.
+- An agent that was never used on this computer is left out, unless none was.
 
 ## Settings
 
@@ -59,11 +61,14 @@ They are all in the menu, take effect at once and are kept in `%APPDATA%\dev.bob
   approval, so there is no sound for that.
 - **Shortcut**: `Ctrl+Alt+G`, `Ctrl+Alt+B`, `Ctrl+Shift+Alt+B` or none. A yellow line in the panel tells when another
   program has it. VS Code uses `Ctrl+Alt+B` for its secondary side bar.
+- **Look for a newer version** opens the release page in the browser. Bobu itself never asks for one.
+- **Report a problem** writes `report.txt` next to the settings and opens it: versions, settings, the state of each agent without
+  titles, and the last errors, which are kept in `errors.txt`.
 - Start with Windows, and English or Chinese. At first it is Chinese if the display language or the region of Windows is.
 
 Apart from a logo that springs up, nothing moves while it is closed, so that it costs next to nothing, and nothing is read from the screen.
 
-The logos belong to Anthropic, OpenAI and Google and only name their products. The files come from
+The logos belong to Anthropic, OpenAI, Google and xAI and only name their products. The files come from
 [lobehub/lobe-icons](https://github.com/lobehub/lobe-icons) (MIT). The sounds are `notification-success-warm` and
 `notification-alert-clear` from [SFX Kit by Wyzowl](https://github.com/wyzowl/sfx-kit) (CC0), at another volume.
 

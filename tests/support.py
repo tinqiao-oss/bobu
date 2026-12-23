@@ -24,3 +24,6 @@ class LocalCase(unittest.TestCase):
             else:
                 self.addCleanup(os.environ.pop, key, None)
             os.environ[key] = value
+        for key in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME"):
+            if key in os.environ:
+                self.addCleanup(os.environ.__setitem__, key, os.environ.pop(key))

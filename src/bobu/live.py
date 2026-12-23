@@ -27,7 +27,7 @@ from pathlib import Path
 from . import proc, transcript
 from .paths import state_dir
 from .quota import codex_week, number
-from .store import clean, open_shared, read_json, seconds
+from .store import clean, open_shared, read_json, seconds, trace
 
 DONE_FOR = 600
 SILENT = 1800
@@ -683,7 +683,7 @@ class Grok:
         self.pids = {}
 
     def present(self):
-        return (self.root / "sessions").is_dir()
+        return any((self.root / folder).is_dir() for folder in ("sessions", "agent-host/sessions"))
 
     def session(self, session, pid=None):
         """The session in its present state. One of Grok 1 may be continued in Grok 2."""
@@ -808,7 +808,7 @@ class Live:
     def __init__(self):
         self.claude, self.codex, self.grok, self.runs = Claude(), Codex(), Grok(), Runs()
         self.sources = [self.runs, self.claude, self.codex, Antigravity(), self.grok]
-        self.odd = {}
+        self.odd, self.why = {}, {}
 
     def agents(self):
         """The agents that were ever used on this computer."""
@@ -852,8 +852,9 @@ class Live:
                 odd = name and source.odd
             except OSError:
                 pass
-            except (ValueError, TypeError, AttributeError, KeyError, OverflowError, sqlite3.Error):
-                odd = name
+                self.why.pop(name, None)
+            except (ValueError, TypeError, AttributeError, KeyError, OverflowError, sqlite3.Error) as error:
+                odd, self.why[name] = name, trace(error)
             if odd:
                 self.odd.setdefault(name, now)
             else:

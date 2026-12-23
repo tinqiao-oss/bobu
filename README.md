@@ -1,23 +1,38 @@
 # Bobu
 
-See at a glance which coding agent is waiting for you, what is running, and whether your weekly quotas will last. It covers Claude Code, OpenAI Codex, Google Antigravity and Grok Build on one machine.
+English · [中文](README.zh-CN.md)
 
-It installs no hooks and changes no agent configuration. It has two parts:
+A small island on the Windows desktop. It shows which coding agent is waiting for you, what is running, and whether your weekly quotas will last.
 
-- `bobu`, a Python 3.10+ package without dependencies, reads the state.
-- The [desktop island](desktop/README.md) shows it. Windows only for now.
+![The closed island lights up when Claude begins to work, shows that Antigravity waits, and opens into a panel with the tasks and quotas](docs/bobu.en.gif)
 
-## Install on Windows
+- **Claude Code, OpenAI Codex, Google Antigravity and Grok Build** in one place, with their subagents.
+- **Will the week last?** The tick on each quota is the time left until it resets. Green beyond it is spare. Yellow before it was used up too fast.
+- **Keeps to itself.** It installs no hooks, changes no agent configuration, reads no credentials and sends nothing anywhere.
+- **Light.** While it is closed nothing moves, except that a logo springs up once when its agent begins. Four styles, dark and light, English and Chinese.
 
-The installer needs no Python and no administrator rights, and offers to start Bobu with Windows. It is not signed, so Windows may warn about an unknown publisher. Build it with [Rust](https://rustup.rs) and [Inno Setup 6](https://jrsoftware.org/isdl.php):
+![The four styles: plain, dial, notch and discs](docs/styles.en.png)
 
-```sh
-python installer/build.py
-```
+## Install
 
-It bundles the Python that runs this script. Uninstalling keeps the last quotas and the settings.
+Download the setup file from the [latest release](https://github.com/tinqiao-oss/bobu/releases/latest) and run it. It is for 64-bit Windows 11, or 10 from version 2004, and needs no Python and no administrator rights.
+
+It is not signed yet. Windows may warn about an unknown publisher (choose "More info", then "Run anyway"), and Smart App Control may block it where that is switched on. GitHub [builds every release](.github/workflows/build.yml) from this source; `SHA256SUMS.txt` next to it has the checksum.
+
+Rest the cursor on the island, or press `Ctrl+Alt+G`, to open it. Everything else is in the menu of its tray icon and explained in the [guide](desktop/README.md).
+
+- Bobu never looks for updates by itself. **Look for a newer version** in the menu opens the release page.
+- Claude Code and Codex may also run on an API key or on models of others, such as DeepSeek, Kimi or GLM. The island then shows the name of that model and no quota.
+- It does not see agents that run in WSL, in a container or on another computer.
+- Uninstalling keeps the last quotas and the settings.
+
+## If something is wrong
+
+**Report a problem** in the menu writes down what works and what does not, and opens it as a text file. It should hold no titles, folders or names, but have a look before you add it to an [issue](https://github.com/tinqiao-oss/bobu/issues/new). Please also name the version of the agent it is about: an update often changes the files Bobu reads.
 
 ## Use without the island
+
+The part that reads the state is a Python 3.10+ package without dependencies. It also runs on macOS and Linux.
 
 ```sh
 python -m pip install .
@@ -26,6 +41,7 @@ bobu status
 
 - `bobu status` prints the current state as JSON.
 - `bobu feed` prints one JSON line whenever something changes and ends when its standard input closes. The island runs this. Writing `refresh` to its standard input refreshes quotas older than ten minutes, `refresh claude codex` only those of the agents it names.
+- `bobu doctor` tells what works and what does not, for a bug report.
 - `bobu refresh-quota [claude|codex|antigravity|grok]` asks the official command-line tools for current quotas.
 
 ```json
@@ -47,7 +63,7 @@ A row with running subagents lists them as `subs`, each with a `source` and a `t
 - Claude Code: busy, waiting for you and idle, from `~/.claude/sessions/*.json`.
 - Codex: turn starts and ends and the weekly limit, from session files. Its index of sessions tells which older ones were resumed. They do not record approval prompts, so a waiting turn still shows as running.
 - Antigravity: last activity and whether something still runs, from its conversation index, and the status of the last steps, from the conversation's own database. A conversation that ended without a complete reply, for example because it was cancelled or failed, shows as stopped.
-- Grok: the open sessions, from `~/.grok/active_sessions.json`. Grok 1 writes each turn, approval and question to the session's `events.jsonl`. For Grok 2, turns come from `~/.grok/logs/unified.jsonl`, and approvals and questions from the log of its background service. An MCP tool that waits for approval there still shows as running. Runs with `-p` are left out.
+- Grok: the open sessions, from `~/.grok/active_sessions.json`. Grok 1 writes each turn, approval and question to the session's `events.jsonl`. For Grok 2, turns come from `~/.grok/logs/unified.jsonl`, and approvals and questions from the log of its background service; writing a file for over three seconds counts as waiting for approval. An MCP tool that waits for approval there still shows as running. Runs with `-p` are left out.
 
 None of these formats is documented, so an update to a tool may break them. `unreadable` then names the tools whose `state` files have looked unfamiliar for a minute, or whose last `quota` answer could not be understood (for two weeks at most: the account may have changed to one without a weekly limit). A value that keeps its form but changes its meaning goes unnoticed. The `at` of a quota is when it was read.
 
@@ -68,7 +84,7 @@ Only weekly limits are shown. Grok gives it out since version 2. Antigravity has
 
 Codex is asked through `codex app-server`, Antigravity through `agy usage --json`, Grok through `grok usage --json` and Claude through `claude -p "/usage"`, which calls no model. These tools handle their own sign-in and may contact their providers. Each is asked at most once every five minutes, failed attempts included. A failed attempt keeps the last value.
 
-To use a different binary or wrapper, put an optional `config.json` in the [state folder](#privacy). Both `bobu feed` and `bobu refresh-quota` accept `--config <path>` to require a specific file instead.
+To use a different binary or wrapper, put an optional `config.json` in the [state folder](#privacy). `bobu feed`, `bobu refresh-quota` and `bobu doctor` accept `--config <path>` to require a specific file instead.
 
 ```json
 {"commands": {"claude": ["/absolute/path/to/wrapper", "--flag"], "codex": null}}
@@ -78,10 +94,14 @@ Start each command with an absolute path to an executable. On Windows, use an ex
 
 ## Privacy
 
-Bobu never reads credentials and sends nothing anywhere itself. Of the conversations it uses only the title, the times and whether a turn was interrupted. A title can reveal what a task is about.
+Bobu never reads credentials and sends nothing anywhere itself. It reads the files above, conversations included, and takes from them only titles (the name of the folder where there is none), what subagents were started for, models, times, states and quotas. A title can reveal what a task is about.
 
-Its folder holds the last quotas, the optional `config.json` and the run files that other programs put there. It is `%LOCALAPPDATA%\bobu` on Windows, `~/Library/Application Support/bobu` on macOS and `~/.local/state/bobu` on Linux. Set `BOBU_HOME` to move this.
+Its folder holds the last quotas and when they were asked for, the optional `config.json` and the run files that other programs put there. It is `%LOCALAPPDATA%\bobu` on Windows, `~/Library/Application Support/bobu` on macOS and `~/.local/state/bobu` (or in `XDG_STATE_HOME`) on Linux. Set `BOBU_HOME` to move this.
 
 ## Development
 
-Run `python -m pytest`. Tests use a separate home directory and simulated provider replies. Released under the [MIT License](LICENSE).
+Run `python -m pytest`, and `cargo test` in `desktop`. Tests use a separate home directory and simulated provider replies.
+
+`python installer/build.py` builds the installer with [Rust](https://rustup.rs) and [Inno Setup 6](https://jrsoftware.org/isdl.php). It bundles the Python that runs the script. A tag such as `v0.2.0` makes GitHub build one and prepare a release.
+
+Released under the [MIT License](LICENSE). Bobu is not affiliated with Anthropic, OpenAI, Google or xAI. Their names and logos only show which product is meant.

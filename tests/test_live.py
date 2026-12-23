@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -17,15 +18,7 @@ def iso(stamp):
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(stamp))
 
 
-class Cases(LocalCase):
-    def setUp(self):
-        super().setUp()
-        for key in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME"):
-            if key in os.environ:
-                self.addCleanup(os.environ.__setitem__, key, os.environ.pop(key))
-
-
-class ClaudeSessions(Cases):
+class ClaudeSessions(LocalCase):
     def session(self, sid, status, age=5, **extra):
         path = self.home / f".claude/sessions/{sid}.json"
         data = {"pid": os.getpid(), "sessionId": sid, "cwd": "E:\\work\\site", "name": "Auto name",
@@ -104,7 +97,7 @@ class ClaudeSessions(Cases):
         self.assertEqual(self.rows(reader), {})
 
 
-class CodexSessions(Cases):
+class CodexSessions(LocalCase):
     def path(self, sid):
         path = self.home / time.strftime(".codex/sessions/%Y/%m/%d", time.localtime(NOW)) / f"rollout-{sid}.jsonl"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -211,7 +204,7 @@ class CodexSessions(Cases):
         self.assertEqual(reader.week, ({"left": 75, "resets": NOW + 99}, NOW - 50))
 
 
-class AntigravitySessions(Cases):
+class AntigravitySessions(LocalCase):
     def add(self, name, *rows):
         path = self.home / ".gemini" / name / "conversation_summaries.db"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -291,7 +284,7 @@ class AntigravitySessions(Cases):
         self.assertEqual([len(r["subs"]) for r in live.Antigravity().rows(NOW)], [1])
 
 
-class GrokSessions(Cases):
+class GrokSessions(LocalCase):
     """In the forms that Grok Build 1.0.92 wrote."""
 
     ASK = [("permission_requested", {"tool_name": "run_terminal_command"})]
@@ -389,7 +382,7 @@ class GrokSessions(Cases):
             self.assertTrue(odd())
 
 
-class Grok2Sessions(Cases):
+class Grok2Sessions(LocalCase):
     """In the forms that Grok Build 2.0.25 wrote."""
 
     def setUp(self):
@@ -487,7 +480,7 @@ class Grok2Sessions(Cases):
         self.assertEqual((self.row(), self.reader.odd), (None, True))
 
 
-class ReportedRuns(Cases):
+class ReportedRuns(LocalCase):
     def run_file(self, name, **data):
         store.atomic_json(self.root / f"runs/{name}.json", {"title": name, "by": "Review", "pid": os.getpid(), **data})
 
@@ -553,7 +546,7 @@ class ReportedRuns(Cases):
         self.assertEqual({r["id"] for r in live.Live().rows()}, {"run:same", "run:list", "run:mark"})
 
 
-class Subagents(Cases):
+class Subagents(LocalCase):
     def test_claude_lists_the_unfinished_ones(self):
         folder = self.home / ".claude/projects/site"
         for name, age, extra in (("a", 5, {}), ("b", 5, {"finished": True}), ("c", 5000, {})):
@@ -592,10 +585,10 @@ class Subagents(Cases):
         self.assertEqual(proc.ancestors(2**31 - 5), [])
 
 
-class Models(Cases):
+class Models(LocalCase):
     def test_names(self):
         for value, name in {"claude-opus-5-6": "Opus 5.6", "claude-haiku-5-5-20260901": "Haiku 5.5", "claude-sonnet-5-6[1m]": "Sonnet 5.6",
-                            "haiku": "Haiku", "gpt-6.3-astra": "GPT 6.3 Astra", "gpt-5.1-codex-max": "GPT 5.1 Codex Max", "x-ai/grok-4.7": "Grok 4.7",
+                            "haiku": "Haiku", "gpt-6.3-astra": "GPT 6.3 Astra", "gpt-5.1-codex-max": "GPT 5.1 Codex Max", "x-ai/grok-4.7": "Grok 4.7", "deepseek-v4-pro[1m]": "DeepSeek V4 Pro",
                             "<synthetic>": None, "": None, None: None, 5: None}.items():
             self.assertEqual(transcript.model_name(value), name)
         for value, name in {"claude-opus-5-5-high": "Opus 5.5", "gemini-4-neon": "Gemini 4 Neon", "gemini-4-neon-t": "Gemini 4 Neon",
@@ -681,7 +674,7 @@ class Models(Cases):
             self.assertEqual(found.get("model"), shown)
 
 
-class UnknownFormats(Cases):
+class UnknownFormats(LocalCase):
     def odd(self, source):
         list(source.rows(NOW))
         return bool(source.odd)
@@ -749,7 +742,7 @@ class UnknownFormats(Cases):
         self.assertEqual(found, [[], [], ["claude"], [], []])
 
 
-class Feed(Cases):
+class Feed(LocalCase):
     def test_one_broken_source_keeps_the_others(self):
         self.assertEqual(live.Live().rows(NOW), [])
         reader = live.Live()
@@ -759,14 +752,17 @@ class Feed(Cases):
         reader.sources = [broken, fine]
         self.assertEqual(reader.rows(NOW), [good])
 
-    def test_quotas_take_the_newest_and_drop_finished_weeks(self):
+    def test_quotas_take_the_newest_and_empty_finished_weeks(self):
         pool = lambda left, resets=None: {"left": left, "resets": resets}
         saved = {"claude": ({"claude": pool(40, NOW - 1)}, NOW - 9), "codex": ({"codex": pool(60)}, NOW - 100),
                  "antigravity": ({"antigravity": pool(80, NOW + 9), "antigravity_claude": pool(10, NOW - 9)}, NOW)}
         merged = feed.merge(saved, (pool(75), NOW - 5), NOW)
-        self.assertEqual(merged, {"claude": ({}, NOW - 9), "codex": ({"codex": pool(75)}, NOW - 5),
-                                  "antigravity": ({"antigravity": pool(80, NOW + 9)}, NOW)})
+        self.assertEqual(merged, {"claude": ({"claude": None}, NOW - 9), "codex": ({"codex": pool(75)}, NOW - 5),
+                                  "antigravity": ({"antigravity": pool(80, NOW + 9), "antigravity_claude": None}, NOW)})
         self.assertEqual(feed.merge(saved, (pool(75), NOW - 500), NOW)["codex"], saved["codex"])
+        # Read again without a login that has one.
+        self.assertEqual(feed.merge({"codex": ({}, NOW)}, (pool(75), NOW - 500), NOW), {"codex": ({}, NOW)})
+        self.assertEqual(feed.merge(saved, None, NOW + 15 * 86400), {})
 
     def test_status_lists_every_pool(self):
         for provider, pools in {"codex": {"codex": {"left": 5, "resets": None}},
@@ -787,8 +783,10 @@ class Feed(Cases):
         index = self.home / ".gemini/antigravity-cli/conversation_summaries.db"
         index.parent.mkdir(parents=True)
         index.touch()
-        (self.home / ".grok/sessions").mkdir(parents=True)
-        self.assertEqual(reader.agents(), ["claude", "codex", "antigravity", "grok"])
+        for sessions in (".grok/sessions", ".grok/agent-host/sessions"):
+            (self.home / sessions).mkdir(parents=True)
+            self.assertEqual(reader.agents(), ["claude", "codex", "antigravity", "grok"])
+            shutil.rmtree(self.home / ".grok")
 
     def test_unreadable_quotas(self):
         pools = {"claude": {"left": 40, "resets": None}}
@@ -807,9 +805,10 @@ class Feed(Cases):
 
     def test_refresh_only_when_old(self):
         with patch.object(feed, "refresh_quota") as call:
-            feed.refresh({"claude": ({"claude": 1}, NOW - 10), "codex": ({"codex": 1}, NOW - 601), "antigravity": ({}, NOW)}, NOW)
+            feed.refresh({"claude": ({"claude": 1}, NOW - 10), "codex": ({"codex": 1}, NOW - 601), "antigravity": ({"antigravity": None}, NOW),
+                          "grok": ({}, NOW)}, NOW)
             time.sleep(.1)
-            self.assertEqual({c.args[0] for c in call.call_args_list}, {"codex", "antigravity", "grok"})
+            self.assertEqual({c.args[0] for c in call.call_args_list}, {"codex", "antigravity"})
             call.reset_mock()
             feed.refresh({}, NOW, ["grok", "claude", "other"])
             time.sleep(.1)
