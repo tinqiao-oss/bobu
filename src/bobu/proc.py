@@ -115,10 +115,13 @@ def started_before(name, when):
 
 def _shell_parents(pid):
     """Git Bash replaces a process when it starts a script, so on Windows the parent of the new one looks
-    gone. The ps next to that shell knows the real ones: {pid: parent}."""
+    gone. The ps of Git Bash, next to that program and to the library they share, knows the real ones: {pid: parent}."""
     import subprocess
 
-    if sys.platform != "win32" or not (path := _program(pid)) or not (ps := Path(path).with_name("ps.exe")).is_file():
+    if sys.platform != "win32" or not (path := _program(pid)):
+        return {}
+    ps = Path(path).with_name("ps.exe")
+    if not ps.is_file() or not ps.with_name("msys-2.0.dll").is_file():
         return {}
     try:
         output = subprocess.run([ps, "-e", "-l"], capture_output=True, timeout=2, creationflags=subprocess.CREATE_NO_WINDOW).stdout

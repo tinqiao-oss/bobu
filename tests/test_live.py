@@ -706,8 +706,10 @@ S    1411    1406    1406         11  ?         197609 23:41:29 /c/Program Files
                 patch.object(proc, "_program", lambda pid: str(self.home / "sh.exe")), patch.object(proc.sys, "platform", "win32"), \
                 patch.object(subprocess, "CREATE_NO_WINDOW", 0, create=True), \
                 patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, listed)):
-            self.assertEqual([pid for pid, _ in proc.ancestors(20)], [11, 10])
+            # Some other ps is not asked.
             (self.home / "ps.exe").touch()
+            self.assertEqual([pid for pid, _ in proc.ancestors(20)], [11, 10])
+            (self.home / "msys-2.0.dll").touch()
             self.assertEqual([pid for pid, _ in proc.ancestors(20)], [11, 10, 8, 7])
 
     def test_a_report_stands_for_the_agent_behind_it(self):

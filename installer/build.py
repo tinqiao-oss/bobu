@@ -23,7 +23,7 @@ VERSION = re.search(r'^__version__ = "(.+)"', (REPO / "src/bobu/__init__.py").re
 SKIP = {"test", "idlelib", "tkinter", "turtledemo", "ensurepip", "venv", "lib2to3", "pydoc_data", "site-packages", "__pycache__",
         "distutils", "msilib", "unittest", "curses", "dbm", "multiprocessing", "asyncio", "xmlrpc", "wsgiref"}
 PARTS = f"https://raw.githubusercontent.com/python/cpython/v{platform.python_version()}/Doc/license.rst"
-BINARIES = ("_ctypes.pyd", "_sqlite3.pyd", "sqlite3.dll", "select.pyd", "_socket.pyd")
+BINARIES = ("_ctypes.pyd", "_sqlite3.pyd", "sqlite3.dll")
 
 
 def runtime(folder):

@@ -141,16 +141,18 @@ sys.exit(subprocess.run([sys.executable, "-I", "-S", *sys.argv[1:]],
             store.atomic_json(self.config, {"commands": {"claude": [str(file)]}})
             self.assert_closed()
 
-    def test_a_batch_file_on_path_may_have_spaces(self):
+    def test_a_batch_file_in_an_odd_folder(self):
         if os.name != "nt":
             self.skipTest("Windows batch files")
-        folder = self.home / "with space"
-        folder.mkdir()
-        (folder / "show.py").write_text("import json, sys; print(json.dumps(sys.argv[1:]))", encoding="utf-8")
-        (folder / "claude.cmd").write_text(f'@"{sys.executable}" "%~dp0show.py" %*\n', encoding="utf-8")
-        with patch.dict(os.environ, {"PATH": str(folder)}):
-            command = quota.binary("claude")
-        self.assertEqual(json.loads(subprocess.run(command, capture_output=True).stdout), quota._ARGS["claude"])
+        for name in ("with space", "a&b", "a^b", "a(1)", "a & (b)"):
+            with self.subTest(name=name):
+                folder = self.home / name
+                folder.mkdir()
+                (folder / "show.py").write_text("import json, sys; print(json.dumps(sys.argv[1:]))", encoding="utf-8")
+                (folder / "claude.cmd").write_text(f'@"{sys.executable}" "%~dp0show.py" %*\n', encoding="utf-8")
+                with patch.dict(os.environ, {"PATH": str(folder)}):
+                    command = quota.binary("claude")
+                self.assertEqual(json.loads(subprocess.run(command, capture_output=True).stdout), quota._ARGS["claude"])
 
     def test_bom_and_partial_config(self):
         exe = self.home / "codex.exe"
