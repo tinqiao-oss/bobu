@@ -11,13 +11,8 @@ const GAP: f64 = 14.0;
 const LONGEST: (f64, f64) = (680.0, 300.0);
 /// Dropped closer than this to an edge, the island attaches to it.
 const SNAP: f64 = 90.0;
-/// A border between two screens does not stop the cursor, so it gets a wider trigger strip.
-const SHARED_BAND: f64 = 8.0;
 const DRAG_START: f64 = 6.0;
 
-const PUSH_DWELL: Duration = Duration::from_millis(160);
-/// The bottom edge is next to the taskbar, where the cursor often rests for a moment.
-const PUSH_DWELL_BOTTOM: Duration = Duration::from_millis(400);
 const PILL_DWELL: Duration = Duration::from_millis(260);
 const LEAVE_DELAY: Duration = Duration::from_millis(450);
 /// Opened by shortcut and never touched: close by itself.
@@ -68,8 +63,6 @@ pub struct Screen {
     /// Screen pixels per pixel of the page: the scale of Windows times `zoom`.
     pub scale: f64,
     pub zoom: f64,
-    /// Does another screen continue behind this edge: top, bottom, left, right.
-    pub shared: [bool; 4],
 }
 
 impl Screen {
@@ -165,19 +158,6 @@ impl Place {
         }
         r
     }
-
-    fn pushed(&self, s: &Screen, p: (f64, f64)) -> bool {
-        let r = self.hover_rect(s);
-        let band = |i: usize| if s.shared[i] { SHARED_BAND * s.scale } else { 0.0 };
-        r.has(p)
-            && match self.edge {
-                Edge::Top => p.1 <= s.area.top + band(0),
-                Edge::Bottom => p.1 >= s.area.bottom - 1.0 - band(1),
-                Edge::Left => p.0 <= s.area.left + band(2),
-                Edge::Right => p.0 >= s.area.right - 1.0 - band(3),
-                Edge::Free => false,
-            }
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -192,9 +172,9 @@ pub enum View {
 #[derive(Clone, Copy)]
 pub struct Input {
     pub cursor: (f64, f64),
-    /// The screen under the cursor, and whether a full-screen window covers it.
+    /// The screen under the cursor.
     pub here: Screen,
-    pub here_covered: bool,
+    /// A full-screen window covers the screen of the island.
     pub home_covered: bool,
     pub button: bool,
     /// The topmost window under the cursor is the island.
@@ -335,21 +315,17 @@ impl Island {
     }
 
     fn step_closed(&mut self, now: Instant, i: &Input) {
-        let pushing = self.place.pushed(&i.here, i.cursor);
+        // Only the pill itself opens it. The edge of a screen does not: the cursor goes there for close buttons and tabs.
         let on_pill = self.view == View::Pill && self.place.pill_rect(&self.screen, self.length).has(i.cursor);
-        let need = match (pushing, self.place.edge) {
-            (true, Edge::Bottom) => PUSH_DWELL_BOTTOM,
-            (true, _) => PUSH_DWELL,
-            _ => PILL_DWELL,
-        };
-        // Dragging something else to the edge must not open the island.
         let mut open = i.toggled;
-        if (pushing || on_pill) && !i.button && !i.here_covered {
-            open |= now - *self.dwell.get_or_insert(now) >= need;
+        // Dragging something else over the pill must not open the island.
+        if on_pill && !i.button {
+            open |= now - *self.dwell.get_or_insert(now) >= PILL_DWELL;
         } else {
             self.dwell = None;
         }
         if open {
+            // The shortcut brings an attached island to the screen in use.
             if self.place.edge != Edge::Free {
                 self.screen = i.here;
             }
@@ -367,9 +343,9 @@ impl Island {
 mod tests {
     use super::*;
 
-    fn screen(left: f64, w: f64, h: f64, scale: f64, shared: [bool; 4]) -> Screen {
+    fn screen(left: f64, w: f64, h: f64, scale: f64) -> Screen {
         let area = Rect { left, top: 0.0, right: left + w, bottom: h };
-        Screen { area, work: Rect { bottom: h - 48.0 * scale, ..area }, scale, zoom: 1.0, shared }
+        Screen { area, work: Rect { bottom: h - 48.0 * scale, ..area }, scale, zoom: 1.0 }
     }
 
     /// Two screens side by side, like a desk with a wide main screen on the left.
@@ -383,12 +359,12 @@ mod tests {
 
     impl Desk {
         fn new() -> Desk {
-            let a = screen(0.0, 5120.0, 1440.0, 1.0, [false, false, false, true]);
-            let b = screen(5120.0, 2560.0, 1440.0, 1.5, [false, false, true, false]);
+            let a = screen(0.0, 5120.0, 1440.0, 1.0);
+            let b = screen(5120.0, 2560.0, 1440.0, 1.5);
             let now = Instant::now();
             let input = Input {
-                cursor: (900.0, 700.0), here: a, here_covered: false, home_covered: false,
-                button: false, on_island: false, toggled: false,
+                cursor: (900.0, 700.0), here: a, home_covered: false, button: false,
+                on_island: false, toggled: false,
             };
             let mut d = Desk { isl: Island::new(Place::default(), a, now), now, input, screens: [a, b], dropped: 0 };
             d.wait(50);
@@ -437,14 +413,26 @@ mod tests {
     }
 
     #[test]
-    fn push_needs_a_dwell_and_leaving_closes() {
+    fn leaving_closes_after_a_moment() {
         let mut d = Desk::new();
-        assert_eq!(d.at(2300.0, 0.0, 100), View::Pill);
-        assert_eq!(d.at(2300.0, 40.0, 300), View::Pill);
-        assert_eq!(d.at(2300.0, 0.0, 250), View::Open);
-        assert_eq!(d.at(2560.0, 150.0, 2000), View::Open);
+        assert_eq!(d.at(2560.0, 36.0, 400), View::Open);
+        // Up to the edge of the screen it still counts as on the panel.
+        assert_eq!(d.at(2300.0, 0.0, 2000), View::Open);
         assert_eq!(d.at(2560.0, 600.0, 300), View::Open);
         assert_eq!(d.at(2560.0, 600.0, 300), View::Pill);
+    }
+
+    #[test]
+    fn the_edge_of_a_screen_does_not_open_it() {
+        let mut d = Desk::new();
+        d.drag(3966.0, 106.0);
+        let home = (d.isl.screen, d.isl.center);
+        d.at(2600.0, 600.0, 600);
+        // Above the pill, beside it, and the same spot on the other screen on the way to a close button.
+        for (x, y) in [(7600.0, 0.0), (7103.0, 0.0), (3966.0, 0.0), (4200.0, 0.0)] {
+            assert_eq!(d.at(x, y, 1000), View::Pill, "{x}");
+            assert_eq!((d.isl.screen, d.isl.center), home);
+        }
     }
 
     #[test]
@@ -466,12 +454,10 @@ mod tests {
     fn other_drags_and_full_screen_do_not_open_it() {
         let mut d = Desk::new();
         d.input.button = true;
-        assert_eq!(d.at(2560.0, 0.0, 500), View::Pill);
+        assert_eq!(d.at(2560.0, 36.0, 500), View::Pill);
         d.input.button = false;
-        d.input.here_covered = true;
-        assert_eq!(d.at(2560.0, 0.0, 500), View::Pill);
         d.input.home_covered = true;
-        assert_eq!(d.at(900.0, 700.0, 50), View::Hidden);
+        assert_eq!(d.at(2560.0, 36.0, 500), View::Hidden);
     }
 
     #[test]
@@ -504,17 +490,13 @@ mod tests {
 
     #[test]
     fn it_keeps_clear_of_a_taskbar_on_any_side() {
-        let mut s = screen(0.0, 2000.0, 1000.0, 1.0, [false; 4]);
+        let mut s = screen(0.0, 2000.0, 1000.0, 1.0);
         s.work = Rect { left: 60.0, top: 50.0, right: 1930.0, bottom: 920.0 };
         for (edge, center) in [(Edge::Top, (1000.0, 162.0)), (Edge::Bottom, (1000.0, 808.0)),
                                (Edge::Left, (414.0, 500.0)), (Edge::Right, (1576.0, 500.0))] {
             let place = Place { edge, x: 0.5, y: 0.5 };
             assert_eq!(place.center(&s), center);
             assert_eq!(Place::dropped(center, &s).edge, edge);
-            // The cursor still pushes against the edge of the screen itself.
-            let at = match edge { Edge::Top => (1000.0, 0.0), Edge::Bottom => (1000.0, 999.0),
-                                  Edge::Left => (0.0, 500.0), _ => (1999.0, 500.0) };
-            assert!(place.pushed(&s, at));
         }
     }
 
@@ -549,19 +531,19 @@ mod tests {
     }
 
     #[test]
-    fn dropped_near_each_edge_it_attaches_and_opens_from_there() {
-        // Drop point, edge, resting centre, then where to push.
-        for (x, y, edge, center, push) in [
-            (330.0, 700.0, Edge::Left, (354.0, 700.0), (0.0, 720.0)),
-            (4800.0, 700.0, Edge::Right, (4766.0, 700.0), (5115.0, 720.0)),
-            (1500.0, 1250.0, Edge::Bottom, (1500.0, 1280.0), (1500.0, 1439.0)),
-            (1500.0, 130.0, Edge::Top, (1500.0, 112.0), (1500.0, 0.0)),
+    fn dropped_near_each_edge_it_attaches_there() {
+        // Drop point, edge, resting centre, then where the pill is.
+        for (x, y, edge, center, pill) in [
+            (330.0, 700.0, Edge::Left, (354.0, 700.0), (36.0, 720.0)),
+            (4800.0, 700.0, Edge::Right, (4766.0, 700.0), (5084.0, 720.0)),
+            (1500.0, 1250.0, Edge::Bottom, (1500.0, 1280.0), (1500.0, 1356.0)),
+            (1500.0, 130.0, Edge::Top, (1500.0, 112.0), (1500.0, 36.0)),
         ] {
             let mut d = Desk::new();
             d.drag(x, y);
             assert_eq!((d.isl.place.edge, d.isl.center, d.dropped), (edge, center, 1));
             assert_eq!(d.at(2600.0, 600.0, 600), View::Pill, "{edge:?}");
-            assert_eq!(d.at(push.0, push.1, 500), View::Open, "{edge:?}");
+            assert_eq!(d.at(pill.0, pill.1, 500), View::Open, "{edge:?}");
             assert_eq!(d.isl.center, center);
         }
     }
@@ -584,15 +566,6 @@ mod tests {
         assert_eq!(d.isl.screen, d.screens[1]);
         assert_eq!(d.isl.center.0, 7680.0 - (340.0 + 14.0) * 1.5);
         assert_eq!(d.at(900.0, 700.0, 600), View::Pill);
-    }
-
-    #[test]
-    fn crossing_a_shared_border_does_not_open_it() {
-        let mut d = Desk::new();
-        d.drag(4800.0, 700.0);
-        d.at(3000.0, 200.0, 600);
-        assert_eq!(d.at(5116.0, 700.0, 80), View::Pill);
-        assert_eq!(d.at(5300.0, 700.0, 500), View::Pill);
     }
 
     #[test]

@@ -20,9 +20,9 @@ pace the quota runs out before it resets. The indented Claude row is Antigravity
 A row turns grey and says how old it is when its quota was not refreshed for an hour. A yellow line tells when
 an agent's state or quota can no longer be read, usually because an update changed the format.
 
-- Push the cursor against the top centre of any screen, or press `Ctrl+Alt+G`, to open it. Move away to close it.
-- Drag the open panel anywhere. Let go near an edge and it attaches there, and opens from that edge from then on.
-  Let go in the open and it floats as a pill; rest the cursor on it to open it. The place is remembered
+- Rest the cursor on the pill, or press `Ctrl+Alt+G`, to open it. Move away to close it.
+- Drag the open panel anywhere. Let go near an edge and it attaches there; let go in the open and it floats.
+  It stays where you put it, except that the shortcut brings an attached one to the screen with the cursor. The place is remembered
   (`%APPDATA%\dev.glancery.desktop\place.json`); the tray menu moves it back to the top.
 - Closed, it is a small pill with one logo each for Claude, Codex, Antigravity and Grok, stacked on the left and right edges. Clicks go through it.
   Work of others, such as MiniMax, has a dot instead of a logo.

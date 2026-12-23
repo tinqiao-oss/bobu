@@ -185,11 +185,9 @@ fn run_loop(app: AppHandle, hwnd: win::Handle, toggle: win::Handle) {
             refreshed = now;
             shared.feed.refresh();
         }
-        let here_covered = win::fullscreen(&here, hwnd);
         let dropped = isl.step(now, &Input {
             cursor: (x as f64, y as f64),
             here,
-            here_covered,
             home_covered: win::fullscreen(&isl.screen, hwnd),
             button: win::button_down(),
             on_island: win::hits(hwnd, x, y),
