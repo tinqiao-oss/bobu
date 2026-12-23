@@ -29,6 +29,13 @@ fn standard() -> Vec<String> {
     }
 }
 
+/// Without a window, and not to read the hidden agents, not even at the start.
+fn quiet(command: &[String], hidden: &[&str]) -> Command {
+    let mut quiet = Command::new(&command[0]);
+    quiet.args(&command[1..]).env("BOBU_HIDDEN", hidden.join(" ")).creation_flags(CREATE_NO_WINDOW);
+    quiet
+}
+
 /// `{"feed": ["C:/path/python.exe", "-m", "bobu", "feed"]}` overrides the command.
 fn command(config: &Option<PathBuf>) -> Option<Vec<String>> {
     let default = || Some(standard());
@@ -60,11 +67,11 @@ fn command(config: &Option<PathBuf>) -> Option<Vec<String>> {
 }
 
 /// What `bobu doctor` says, run the same way as the feed.
-pub fn doctor(config: &Option<PathBuf>) -> String {
+pub fn doctor(config: &Option<PathBuf>, hidden: &[&str]) -> String {
     let Some(mut command) = command(config) else { return "The command of the feed is invalid.".into() };
     let Some(action) = command.iter_mut().skip(1).find(|a| *a == "feed") else { return "The feed has a command of its own.".into() };
     *action = "doctor".into();
-    match Command::new(&command[0]).args(&command[1..]).stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW).output() {
+    match quiet(&command, hidden).stdin(Stdio::null()).output() {
         Ok(out) => String::from_utf8_lossy(if out.status.success() { &out.stdout } else { &out.stderr }).trim().replace('\r', ""),
         Err(e) => format!("It could not be started: {e}"),
     }
@@ -88,13 +95,8 @@ impl Feed {
     }
 
     fn run(&self, command: &[String], first: bool) {
-        let child = Command::new(&command[0])
-            .args(&command[1..])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn();
+        let hidden = self.settings.lock().unwrap().hidden.clone();
+        let child = quiet(command, &hidden).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
         let mut child = match child {
             Ok(child) => child,
             Err(e) => return note(&format!("could not start the feed: {e}")),
@@ -126,10 +128,27 @@ impl Feed {
 
     /// Ask for fresh quotas of the agents that are shown; the feed ignores this while they are recent.
     pub fn refresh(&self) {
-        let line = self.settings.lock().unwrap().refresh() + "\n";
+        self.tell("refresh\n");
+    }
+
+    /// Agents were switched on or off. One that is shown again may have an old quota.
+    pub fn agents_changed(&self) {
+        let hidden = self.settings.lock().unwrap().hidden.join(" ");
+        self.tell(&format!("hide {hidden}\nrefresh\n"));
+    }
+
+    fn tell(&self, lines: &str) {
         if let Some(input) = self.input.lock().unwrap().as_mut() {
-            let _ = input.write_all(line.as_bytes()).and_then(|_| input.flush());
+            let _ = input.write_all(lines.as_bytes()).and_then(|_| input.flush());
         }
+    }
+}
+
+/// Take the titles out, those of subagents too. The page then never gets them.
+pub fn drop_titles(rows: &mut Value) {
+    for row in rows.as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
+        row.remove("title");
+        row.get_mut("subs").map(drop_titles);
     }
 }
 
@@ -143,6 +162,14 @@ mod tests {
         let default = Some(vec!["bobu".into(), "feed".into()]);
         assert_eq!(command(&None), default);
         assert_eq!(command(&Some("target/missing-feed-config.json".into())), default);
+    }
+
+    #[test]
+    fn titles_can_stay_away() {
+        let mut data = serde_json::json!({"rows": [{"id": "a", "title": "secret", "subs": [{"title": "secret", "model": "M"}]}, 1, {"by": "GPT"}]});
+        drop_titles(&mut data["rows"]);
+        assert_eq!(data.to_string(), r#"{"rows":[{"id":"a","subs":[{"model":"M"}]},1,{"by":"GPT"}]}"#);
+        drop_titles(&mut Value::Null);
     }
 
     #[test]

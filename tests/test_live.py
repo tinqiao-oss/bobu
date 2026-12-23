@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 
-from bobu import feed, live, proc, quota, store, transcript
+from bobu import doctor, feed, live, proc, quota, store, transcript
 from support import LocalCase
 
 NOW = 1_800_000_000
@@ -873,6 +873,13 @@ class Context(LocalCase):
             with self.subTest(model=model, used=used, settings=settings):
                 self.assertEqual(self.claude(self.answer(used, model), settings=settings), {"used": used, **({"line": line} if line else {})})
 
+    def test_the_rest_of_the_settings_is_not_kept(self):
+        reader = live.Claude()
+        settings = {"env": {"ANTHROPIC_API_KEY": "secret", "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "500k"}, "apiKeyHelper": "secret",
+                    "modelSettings": {"claude-opus-5-6": {"other": "secret"}}}
+        self.assertEqual(self.claude(self.answer(50000), settings=settings, reader=reader)["line"], 467000)
+        self.assertNotIn("secret", str(reader.settings.files))
+
     def test_codex(self):
         folder = self.home / time.strftime(".codex/sessions/%Y/%m/%d", time.localtime(NOW))
         folder.mkdir(parents=True)
@@ -1049,6 +1056,47 @@ class Feed(LocalCase):
             self.assertEqual(reader.agents(), ["claude", "codex", "antigravity", "grok"])
             shutil.rmtree(self.home / ".grok")
 
+    def test_the_running_come_before_the_finished(self):
+        reader, states = live.Live(), ("done", "running", "stopped", "failed", "waiting", "lost")
+        reader.sources = [type("Fine", (), {"rows": lambda self, now: [live.row("claude", s, s, s, NOW) for s in states]})()]
+        self.assertEqual([r["state"] for r in reader.rows(NOW)], ["waiting", "failed", "lost", "running", "done", "stopped"])
+
+    def test_a_hidden_agent_is_not_read(self):
+        (self.home / ".claude/projects").mkdir(parents=True)
+        store.atomic_json(self.home / ".claude/sessions/1.json", {
+            "pid": os.getpid(), "sessionId": "s", "status": "busy", "statusUpdatedAt": NOW * 1000})
+        with patch.dict(os.environ, BOBU_HIDDEN="claude grok"):
+            reader = live.Live()
+        with patch.object(live.Claude, "rows") as read:
+            self.assertEqual((reader.rows(NOW), reader.agents()), ([], []))
+            read.assert_not_called()
+        self.assertIn("claude: switched off", self.doctor("claude"))
+        reader.hidden = ["codex"]
+        self.assertEqual(([r["id"] for r in reader.rows(NOW)], reader.agents()), (["claude:s"], ["claude"]))
+        reader.odd["claude"] = 0
+        reader.hidden = ["claude"]
+        self.assertEqual((reader.rows(NOW), reader.unreadable(NOW)), ([], []))
+
+    @staticmethod
+    def doctor(hidden):
+        with patch.dict(os.environ, BOBU_HIDDEN=hidden):
+            return doctor.report()
+
+    def test_agents_are_hidden_while_it_runs(self):
+        (self.home / ".codex/sessions").mkdir(parents=True)
+        env = {**os.environ, "PYTHONPATH": str(Path(live.__file__).parents[1]), "BOBU_HIDDEN": "codex"}
+        child = subprocess.Popen([sys.executable, "-m", "bobu", "feed"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        try:
+            for line, agents in ((b"", []), (b"hide \n", ["codex"]), (b"hide grok codex\n", [])):
+                child.stdin.write(line)
+                child.stdin.flush()
+                self.assertEqual(json.loads(child.stdout.readline())["agents"], agents)
+            child.stdin.close()
+            self.assertEqual(child.wait(5), 0)
+        finally:
+            child.kill()
+            child.stdout.close()
+
     def test_unreadable_quotas(self):
         pools = {"claude": {"left": 40, "resets": None}}
         store.atomic_json(quota.path("claude"), {"at": NOW - 90, "pools": pools, "unreadable": NOW - 5})
@@ -1071,7 +1119,7 @@ class Feed(LocalCase):
             time.sleep(.1)
             self.assertEqual({c.args[0] for c in call.call_args_list}, {"codex", "antigravity"})
             call.reset_mock()
-            feed.refresh({}, NOW, ["grok", "claude", "other"])
+            feed.refresh({}, NOW, ["codex", "antigravity", "other"])
             time.sleep(.1)
             self.assertEqual({c.args[0] for c in call.call_args_list}, {"claude", "grok"})
 
@@ -1082,7 +1130,7 @@ class Feed(LocalCase):
             "claude": [sys.executable, str(script), str(seen)], "codex": None, "antigravity": None, "grok": None}})
         env = {**os.environ, "PYTHONPATH": str(Path(live.__file__).parents[1])}
         process = subprocess.Popen([sys.executable, "-m", "bobu", "feed"], env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
-        process.stdin.write(b"refresh grok claude\n")
+        process.stdin.write(b"refresh\n")
         process.stdin.flush()
         until = time.time() + 20
         while time.time() < until and not (seen.is_file() and seen.read_text()):

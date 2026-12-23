@@ -11,7 +11,7 @@ A small island on the Windows desktop. It shows which coding agent is waiting fo
 - **Claude Code, OpenAI Codex, Google Antigravity and Grok Build** in one place, with their subagents.
 - **Will the week last?** The tick on each quota is the time left until it resets. Green beyond it is spare. Yellow before it was used up too fast.
 - **Is the conversation getting long?** Each task shows how many tokens it holds. When its ring is full, the agent compacts the conversation.
-- **Keeps to itself.** It installs no hooks, changes no agent configuration, reads no credentials and sends nothing anywhere.
+- **Keeps to itself.** It installs no hooks, changes no agent configuration, reads no login credentials and sends nothing anywhere.
 - **Light.** While it is closed nothing moves, except that a logo springs up once when its agent begins. Four styles, dark and light, English and Chinese.
 
 ![The four styles: plain, dial, notch and discs](docs/styles.en.png)
@@ -43,7 +43,7 @@ bobu status
 ```
 
 - `bobu status` prints the current state as JSON.
-- `bobu feed` prints one JSON line whenever something changes and ends when its standard input closes. The island runs this. Writing `refresh` to its standard input refreshes quotas older than ten minutes, `refresh claude codex` only those of the agents it names.
+- `bobu feed` prints one JSON line whenever something changes and ends when its standard input closes. The island runs this. Writing `refresh` to its standard input refreshes quotas older than ten minutes. After `hide grok codex` it no longer reads these agents, and after `hide` it reads all of them again.
 - `bobu doctor` tells what works and what does not, for a bug report.
 - `bobu refresh-quota [claude|codex|antigravity|grok]` asks the official command-line tools for current quotas.
 
@@ -110,7 +110,7 @@ Start each command with an absolute path to an executable. On Windows, use an ex
 
 ## Privacy
 
-Bobu never reads credentials and sends nothing anywhere itself. It reads the files above, conversations included, and takes from them only titles (the name of the folder where there is none), what subagents were started for, models, times, states, quotas and the size of the context. To find out who started a command, it looks at the names, start times and parents of running processes. A title can reveal what a task is about.
+Bobu never reads login credentials and sends nothing anywhere itself. It reads the files above, conversations included, and takes from them only titles (the name of the folder where there is none), what subagents were started for, models, times, states, quotas and the size of the context. To find out who started a command, it looks at the names, start times and parents of running processes. A title can reveal what a task is about; the island can [hide them](desktop/README.md#settings). An agent that is switched off there is not read at all. The `settings.json` of Claude Code may hold keys: Bobu opens it, but keeps only the few values that tell when a conversation is compacted.
 
 Its folder holds the last quotas and when they were asked for, the optional `config.json` and the run files that other programs put there. It is `%LOCALAPPDATA%\bobu` on Windows, `~/Library/Application Support/bobu` on macOS and `~/.local/state/bobu` (or in `XDG_STATE_HOME`) on Linux. Set `BOBU_HOME` to move this.
 

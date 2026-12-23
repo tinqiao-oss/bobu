@@ -73,6 +73,8 @@ pub struct Settings {
     pub picked: [usize; CHOICES.len()],
     /// The agents that are switched off, never all of them.
     pub hidden: Vec<&'static str>,
+    /// Whether the titles of the tasks stay away, for example while the screen is recorded.
+    pub untitled: bool,
 }
 
 impl Settings {
@@ -87,22 +89,25 @@ impl Settings {
             chinese: saved["language"].as_str().map_or(speaks_chinese, |l| l == "zh"),
             picked: CHOICES.map(|c| c.options.iter().position(|o| saved[c.key] == o.0).unwrap_or(c.usual)),
             hidden,
+            untitled: saved["untitled"] == true,
         }
     }
 
     pub fn write(&self) -> Value {
-        let mut v = json!({"language": if self.chinese { "zh" } else { "en" }, "hidden": self.hidden});
+        let mut v = json!({"language": if self.chinese { "zh" } else { "en" }, "hidden": self.hidden, "untitled": self.untitled});
         for (c, n) in CHOICES.iter().zip(self.picked) {
             v[c.key] = c.options[n].0.into();
         }
         v
     }
 
-    /// Apply a menu entry: "language", "agent:grok" to switch it on or off, or "size:small".
+    /// Apply a menu entry: "language", "untitled", "agent:grok" to switch it on or off, or "size:small".
     pub fn change(&mut self, id: &str) {
         let (key, value) = id.split_once(':').unwrap_or((id, ""));
         if key == "language" {
             self.chinese = !self.chinese;
+        } else if key == "untitled" {
+            self.untitled = !self.untitled;
         } else if let Some(agent) = AGENTS.iter().find(|a| key == "agent" && a.0 == value) {
             if self.hidden.contains(&agent.0) {
                 self.hidden.retain(|a| *a != agent.0);
@@ -141,16 +146,6 @@ impl Settings {
         (name != "off").then_some(text[0])
     }
 
-    /// The line that asks the feed for quotas. Without names it means all.
-    pub fn refresh(&self) -> String {
-        let mut line = String::from("refresh");
-        if !self.hidden.is_empty() {
-            for (name, _) in AGENTS.iter().filter(|a| !self.hidden.contains(&a.0)) {
-                line = line + " " + name;
-            }
-        }
-        line
-    }
 }
 
 #[cfg(test)]
@@ -159,8 +154,8 @@ mod tests {
 
     #[test]
     fn a_damaged_file_changes_nothing() {
-        let usual = Settings { chinese: true, picked: [0, 0, 1, 0, 0, 0], hidden: vec![] };
-        for saved in [Value::Null, json!([1]), json!({"size": "huge", "show": 1, "shortcut": null, "hidden": "grok"}),
+        let usual = Settings { chinese: true, picked: [0, 0, 1, 0, 0, 0], hidden: vec![], untitled: false };
+        for saved in [Value::Null, json!([1]), json!({"size": "huge", "show": 1, "shortcut": null, "hidden": "grok", "untitled": "yes"}),
                       json!({"hidden": ["claude", "codex", "antigravity", "grok"]})] {
             assert_eq!(Settings::read(&saved, true), usual, "{saved}");
         }
@@ -176,7 +171,8 @@ mod tests {
                 s.change(&format!("{}:{}", c.key, o.0));
                 s.change("language");
                 s.change("agent:grok");
-                assert_eq!((s.picked[i], s.chinese, &s.hidden), (n, true, &vec!["grok"]));
+                s.change("untitled");
+                assert_eq!((s.picked[i], s.chinese, &s.hidden, s.untitled), (n, true, &vec!["grok"], true));
                 assert_eq!(Settings::read(&s.write(), false), s);
             }
         }
@@ -185,13 +181,12 @@ mod tests {
     #[test]
     fn one_agent_always_stays() {
         let mut s = Settings::read(&Value::Null, false);
-        assert_eq!(s.refresh(), "refresh");
         for name in ["codex", "grok", "claude", "antigravity"] {
             s.change(&format!("agent:{name}"));
         }
-        assert_eq!(s.refresh(), "refresh antigravity");
+        assert_eq!(s.hidden, ["codex", "grok", "claude"]);
         s.change("agent:codex");
-        assert_eq!(s.refresh(), "refresh codex antigravity");
+        assert_eq!(s.hidden, ["grok", "claude"]);
     }
 
     #[test]

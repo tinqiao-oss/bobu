@@ -20,7 +20,7 @@ light ground) is the quota left for it, green beyond the tick is spare, and yell
 the week passes: at this pace the quota runs out before it resets. The Claude quota that hangs on Antigravity is its
 separate pool for Claude and GPT models.
 
-A row turns grey and says how old it is when its quota was not refreshed for an hour. A yellow line tells when
+A quota that was not refreshed for an hour turns grey, on the pill as well, and the open panel says how old it is. A yellow line tells when
 an agent's state or quota can no longer be read, usually because an update changed the format.
 
 - Rest the cursor on the pill, or press `Ctrl+Alt+G`, to open it. Move away to close it.
@@ -37,6 +37,7 @@ an agent's state or quota can no longer be read, usually because an update chang
   - A dot shows that it waits for you (orange), or for ten minutes that it finished (green), that a
     [reported run](../README.md#report-your-own-runs) failed or was cut off (red), or that it stopped
     without a complete reply (yellow, Antigravity and Grok only: failed, for example).
+    Codex does not record that it waits for approval, so it still looks as if it were running then.
   - A reported run is shown next to the agent that started it. If that is unknown, it counts for the agent that its `by` names,
     such as `Review · GPT`; without one it appears only in the open panel.
 - In the open panel, the logos of running tasks move. It names the model of each task, and of its subagents while there is a free line. Otherwise it only counts them.
@@ -53,7 +54,7 @@ They are all in the menu, take effect at once and are kept in `%APPDATA%\dev.bob
 - **Style**: plain, dial (figures like on an instrument), notch (black, grown out of the edge of the screen) or discs
   (each agent on its own). Dark or light, or as Windows is set; the notch is always black.
 - **Size**: small, normal or large. It gets smaller by itself where the panel would not fit on the screen.
-- **Agents**: one that is switched off is not shown, and its quota is not asked for.
+- **Agents**: one that is switched off is not shown, its files are not read and its quota is not asked for.
 - **Show**: always, or only while something runs, waits for you or has just finished. In between, the shortcut
   or starting Bobu again opens it.
 - **Sounds**: off at first. One is for when you are needed: an agent waits for you, or a reported run has failed or was
@@ -66,6 +67,7 @@ They are all in the menu, take effect at once and are kept in `%APPDATA%\dev.bob
 - **Look for a newer version** opens the release page in the browser. Bobu itself never asks for one.
 - **Report a problem** writes `report.txt` next to the settings and opens it: versions, settings, the state of each agent without
   titles, and the last errors, which are kept in `errors.txt`.
+- **Hide task titles**, for example while you record the screen: tasks then only carry the name of the agent.
 - Start with Windows, and English or Chinese. At first it is Chinese if the display language or the region of Windows is.
 
 Apart from a logo that springs up, nothing moves while it is closed, so that it costs next to nothing, and nothing is read from the screen.

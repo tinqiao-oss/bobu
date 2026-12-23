@@ -156,7 +156,7 @@ h1 { font-size: 27px; line-height: 36px; font-weight: 600; margin: 8px 0 28px; w
 #quota .left small { font: inherit; }
 #quota .time { text-align: right; white-space: nowrap; }
 /* Not refreshed for a while: says how old it is instead of when it resets. */
-#quota .stale :is(img, .bar, .ring) { filter: var(--invert, ) grayscale(1); opacity: .45; }
+.stale :is(.bar, .ring, .num), #quota .stale img { filter: var(--invert, ) grayscale(1); opacity: .45; }
 #quota .stale .left { color: var(--soft); opacity: .6; }
 #quota .stale .time { font-size: 12px; }
 /* A pool that belongs to the agent before it. */

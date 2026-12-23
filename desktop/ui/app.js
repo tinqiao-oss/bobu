@@ -98,6 +98,16 @@ function agentOf(row) {
   return AGENTS[row.source] ? row.source : Object.keys(AGENTS).find((k) => AGENTS[k][2].test(row.by));
 }
 
+// For a task without a title: some have none, and the user can hide them all.
+function nameOf(row) {
+  return AGENTS[agentOf(row)]?.[0] || row.by || t.task;
+}
+
+// Whether a quota is so old that it is drawn in grey.
+function stale(pool) {
+  return !!pool && Date.now() / 1000 - pool.at > STALE;
+}
+
 function logo(agent) {
   const img = el('img');
   [img.alt, img.src, img.className] = [AGENTS[agent][0], `logos/${AGENTS[agent][1]}.svg`, 'logo'];
@@ -137,7 +147,7 @@ function chips(rows, names = false) {
 
 function line(row, detailed) {
   const li = el('li'), agent = agentOf(row), running = row.state === 'running';
-  li.append(mark(agent, running), el('span', 'name', [row.by, row.title].filter(Boolean).join(' · ')));
+  li.append(mark(agent, running), el('span', 'name', [row.by, row.title].filter(Boolean).join(' · ') || nameOf(row)));
   if (row.model) li.append(el('span', 'model', modelOf(row)));
   if (!detailed) li.append(...chips([row]));
   li.append(...context(row), el('span', `soft time ${row.state}`, running ? ago(row.since) : t.states[row.state]));
@@ -233,6 +243,7 @@ function badge(agent, rows, pool) {
   const on = rows.filter((r) => r.state === 'running').length, subs = chips(rows);
   const unit = el('div', subs.length ? 'unit busy' : 'unit'), box = el('div', on ? 'agent on' : 'agent');
   box.append(logo(agent));
+  if (stale(pool)) box.classList.add('stale');
   const age = performance.now() - lit[agent];
   if (on && age < LIGHT) {
     box.classList.add('lit');
@@ -259,9 +270,9 @@ function quotaRow(key, agent, pool) {
     logos.append(host);
   }
   logos.append(logo(agent));
-  const age = pool ? Date.now() / 1000 - pool.at : 0, old = age > STALE;
+  const old = stale(pool);
   if (old) li.classList.add('stale');
-  const time = old ? t.old(Math.round(age / 3600)) : pool?.resets ? until(Math.max(0, pool.resets - Date.now() / 1000)) : '';
+  const time = old ? t.old(Math.round((Date.now() / 1000 - pool.at) / 3600)) : pool?.resets ? until(Math.max(0, pool.resets - Date.now() / 1000)) : '';
   li.append(logos, meter(pool, style.rings[1]), percent(pool), el('span', 'time soft', time));
   return li;
 }
@@ -281,7 +292,8 @@ function render({ edge, data, lang, hidden, taken }) {
   t = TEXT[lang] ?? TEXT.en;
   document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
   const agents = Object.keys(AGENTS).filter((k) => !hidden.includes(k));
-  const rows = (data?.rows ?? []).filter((r) => !hidden.includes(agentOf(r)));
+  const seen = (r) => !hidden.includes(agentOf(r));
+  const rows = (data?.rows ?? []).filter(seen).map((r) => ({ ...r, subs: r.subs?.filter(seen) }));
   // Agents that were never used here stay away, unless there are none at all.
   const used = agents.filter((k) => data?.agents?.includes(k) || rows.some((r) => agentOf(r) === k));
   const mine = used.length ? used : agents;
@@ -305,7 +317,7 @@ function render({ edge, data, lang, hidden, taken }) {
   const who = top && agentOf(top);
   label.replaceChildren(...(top ? [who ? logo(who) : el('i', `dot ${state}`)] : []), !data ? t.noData
     : top ? `${top.by || (who ? '' : t.task)} ${t.states[state]} · ${ago(top.since)}` : running.length ? t.running : t.idle);
-  $('title').textContent = !data ? t.offline : top ? top.title
+  $('title').textContent = !data ? t.offline : top ? top.title || nameOf(top)
     : running.length ? t.tasks(running.length) : used.length ? t.none : t.noAgents;
 
   const rest = rows.filter((r) => r !== top);

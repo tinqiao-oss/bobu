@@ -43,7 +43,7 @@ bobu status
 ```
 
 - `bobu status` 以 JSON 输出当前状态。
-- `bobu feed` 在状态有变化时输出一行 JSON，标准输入关闭时退出，桌面小窗用的就是它。向它的标准输入写入 `refresh`，会刷新超过十分钟的额度；写 `refresh claude codex` 就只刷新这两家的。
+- `bobu feed` 在状态有变化时输出一行 JSON，标准输入关闭时退出，桌面小窗用的就是它。向它的标准输入写入 `refresh`，会刷新超过十分钟的额度。写入 `hide grok codex` 后不再读这两家，只写 `hide` 就恢复全部读取。
 - `bobu doctor` 列出哪些正常、哪些不正常，反馈问题时用。
 - `bobu refresh-quota [claude|codex|antigravity|grok]` 通过官方命令行工具查询当前额度。
 
@@ -110,7 +110,7 @@ Codex 通过 `codex app-server` 查询，Antigravity 用 `agy usage --json`，Gr
 
 ## 隐私
 
-Bobu 不读取任何凭据，自己也不向外发送数据。它会读上面说的那些文件，包括对话记录，但只取标题（没有标题时用文件夹名）、子智能体的任务说明、型号、时间、状态、额度和上下文的大小。为了查出命令是谁启动的，它会看正在运行的进程的名字、启动时间和父进程。标题可能透露任务主题。
+Bobu 不读取登录凭据，自己也不向外发送数据。它会读上面说的那些文件，包括对话记录，但只取标题（没有标题时用文件夹名）、子智能体的任务说明、型号、时间、状态、额度和上下文的大小。为了查出命令是谁启动的，它会看正在运行的进程的名字、启动时间和父进程。标题可能透露任务主题，可以在桌面小窗的[设置](desktop/README.zh-CN.md#设置)里隐藏；在那里关掉的智能体完全不读。Claude Code 的 `settings.json` 里可能有密钥：Bobu 会打开这个文件，但只留下和自动压缩有关的几项。
 
 本地目录里保存最近一次的额度和查询时间、可选的 `config.json`，以及其他程序放进来的任务文件。位置是 Windows 的 `%LOCALAPPDATA%\bobu`、macOS 的 `~/Library/Application Support/bobu` 和 Linux 的 `~/.local/state/bobu`（或 `XDG_STATE_HOME` 里），可用 `BOBU_HOME` 更改。
 

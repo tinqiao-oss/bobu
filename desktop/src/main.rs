@@ -9,7 +9,7 @@ mod settings;
 mod sound;
 mod win;
 
-use feed::Feed;
+use feed::{drop_titles, Feed};
 use island::{Edge, Input, Island, Place, View, MARGIN, PANEL};
 use serde_json::{json, Value};
 use settings::{Settings, AGENTS, CHOICES, THEME};
@@ -156,6 +156,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     }
     menu.insert(&agents, 2)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&check("untitled".into(), ["Hide task titles", "隐藏任务标题"][l], settings.untitled)?)?;
     menu.append(&plain("language", ["切换到中文", "Switch to English"])?)?;
     menu.append(&check("start".into(), ["Start with Windows", "开机自动启动"][l], win::starts_with_windows(NAME))?)?;
     menu.append(&plain("reset", ["Move back to the top", "回到屏幕顶部中间"])?)?;
@@ -178,7 +179,7 @@ fn report(app: &AppHandle) {
     let text = format!(
         "{intro}\n{HOME}/issues/new\n\nBobu {}, WebView2 {}\nsettings {}\nedge {}, pill {}, taken {}\n{:?}\n\n{}\n\n{}\n",
         env!("CARGO_PKG_VERSION"), tauri::webview_version().unwrap_or_else(|e| e.to_string()), settings.write(), shown["edge"], shown["pill"],
-        shown["taken"], win::screen_at(0, 0, settings.size()), feed::doctor(&file(app, "config.json")),
+        shown["taken"], win::screen_at(0, 0, settings.size()), feed::doctor(&file(app, "config.json"), &settings.hidden),
         if errors.is_empty() { "No errors." } else { &errors },
     );
     let home = std::env::var("USERPROFILE").unwrap_or_default();
@@ -212,9 +213,8 @@ fn chosen(app: &AppHandle, id: &str) {
             settings.change(id);
             save(app, "settings.json", &settings.write());
             drop(settings);
-            // An agent that is shown again may have an old quota.
             if id.starts_with("agent:") {
-                shared.feed.refresh();
+                shared.feed.agents_changed();
             }
         }
     }
@@ -289,7 +289,10 @@ fn run_loop(app: AppHandle, hwnd: win::Handle, toggle: win::Handle) {
         let size = settings.size();
         let (x, y) = win::cursor();
         let here = win::screen_at(x, y, size);
-        let data = shared.feed.latest();
+        let mut data = shared.feed.latest();
+        if settings.untitled {
+            data.as_mut().and_then(|d| d.get_mut("rows")).map(drop_titles);
+        }
         let due = data.as_ref().and_then(|d| sounds.step(now, d, &settings.hidden));
         if let Some(sound) = due.filter(|s| settings.plays(*s) && !win::fullscreen_in_front(hwnd)) {
             win::play(sound.wav());

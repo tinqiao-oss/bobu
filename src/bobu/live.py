@@ -67,8 +67,8 @@ def untitled(name, cwd):
 class Folder:
     """JSON files that their owners rewrite in place. A half-written one keeps its last content."""
 
-    def __init__(self, root, pattern):
-        self.root, self.pattern, self.files = root, pattern, {}
+    def __init__(self, root, pattern, keep=lambda data: data):
+        self.root, self.pattern, self.keep, self.files = root, pattern, keep, {}
 
     def read(self):
         files = {}
@@ -82,7 +82,7 @@ class Folder:
             # Two writes within one tick of the clock look the same.
             if old[0] != stamp or abs(time.time() - info.st_mtime) < 1:
                 data = read_json(path)
-                old = (stamp, data) if data else (None, old[1])
+                old = (stamp, self.keep(data)) if data else (None, old[1])
             files[path] = old
         self.files = files
         return {path.stem: data for path, (_, data) in files.items()}
@@ -148,12 +148,15 @@ class Claude:
     WIDE = {"fable": (0, 0), "opus": (4, 7), "sonnet": (5, 0), "haiku": (5, 5)}
     # So much is kept free for the answer and the summary: "auto" of 400,000 compacts at 367,000.
     FREE = 33_000
+    WINDOW = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+    # The last one is a percentage, with rules of its own.
+    OTHER = ("DISABLE_COMPACT", "DISABLE_AUTO_COMPACT", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE")
 
     def __init__(self):
         self.root = Path(os.getenv("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
         self.busy = set()
         self.sessions = Folder(self.root, "sessions/*.json")
-        self.settings = Folder(self.root, "settings.json")
+        self.settings = Folder(self.root, "settings.json", self.needed)
         self.paths = {}
         self.pids = {}
         self.finished = {}
@@ -190,19 +193,26 @@ class Claude:
             self.paths[session] = str(found)
         return transcript.claude(self.paths[session])
 
+    @classmethod
+    def needed(cls, settings):
+        """What tells where conversations are compacted. The rest may hold keys and is not kept."""
+        env, models = inside(settings, "env"), inside(settings, "modelSettings")
+        return {
+            "env": {name: env[name] for name in (cls.WINDOW, *cls.OTHER) if name in env} if isinstance(env, dict) else {},
+            "models": {name: inside(models, name, "autoCompactWindow") for name in models} if isinstance(models, dict) else {},
+            "on": settings.get("autoCompactEnabled") is not False,
+            "window": settings.get("autoCompactWindow"),
+        }
+
     def line(self, settings, model, used):
         """Where a conversation is compacted, by the rules in Claude Code's documentation. None if they do not tell."""
         known = re.match(r"claude-([a-z]+)-(\d+)(?:-(\d{1,2})(?!\d))?", str(model))
-        own = inside(settings, "env")
-        env = {**os.environ, **own} if isinstance(own, dict) else os.environ
-        # The last one is a percentage, with rules of its own.
-        other = ("DISABLE_COMPACT", "DISABLE_AUTO_COMPACT", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE")
-        if (not known or known[1] not in self.WIDE or inside(settings, "autoCompactEnabled") is False
-                or any(str(env.get(name, "0")) not in ("", "0", "false") for name in other)):
+        env = {**os.environ, **settings["env"]}
+        if (not known or known[1] not in self.WIDE or not settings["on"]
+                or any(str(env.get(name, "0")) not in ("", "0", "false") for name in self.OTHER)):
             return None
         wide = (int(known[2]), int(known[3] or 0)) >= self.WIDE[known[1]]
-        chosen = (env.get("CLAUDE_CODE_AUTO_COMPACT_WINDOW"), inside(settings, "modelSettings", model, "autoCompactWindow"),
-                  inside(settings, "autoCompactWindow"))
+        chosen = env.get(self.WINDOW), settings["models"].get(model), settings["window"]
         window = next((max(size, 100_000) for size in map(tokens, chosen) if size), 400_000 if wide else 200_000)
         # Holding more than that, it has the long window: an older model with [1m], or a long conversation that was resumed.
         if number(used) and used > window:
@@ -212,7 +222,7 @@ class Claude:
     def rows(self, now):
         own = os.path.normcase(state_dir())
         self.pids, self.odd = {}, False
-        settings = self.settings.read().get("settings")
+        settings = self.settings.read().get("settings") or self.needed({})
         for data in self.sessions.read().values():
             session, status = clean(data.get("sessionId")), data.get("status")
             pid, changed = data.get("pid"), data.get("statusUpdatedAt")
@@ -943,10 +953,13 @@ class Live:
         self.claude, self.codex, self.grok, self.runs = Claude(), Codex(), Grok(), Runs()
         self.sources = [self.runs, self.claude, self.codex, Antigravity(), self.grok]
         self.odd, self.why, self.origins = {}, {}, {}
+        # Agents that are switched off in the island. Nothing of theirs is read.
+        self.hidden = os.getenv("BOBU_HIDDEN", "").split()
 
     def agents(self):
         """The agents that were ever used on this computer."""
-        return [source.name for source in self.sources if hasattr(source, "present") and source.present()]
+        return [source.name for source in self.sources
+                if hasattr(source, "present") and source.name not in self.hidden and source.present()]
 
     def unreadable(self, now):
         """Agents whose files have looked unfamiliar for a while. One read may just catch a write halfway."""
@@ -1008,8 +1021,9 @@ class Live:
         for source in self.sources:
             name, odd = getattr(source, "name", None), False
             try:
-                rows.extend(source.rows(now))
-                odd = name and source.odd
+                if name not in self.hidden:
+                    rows.extend(source.rows(now))
+                    odd = name and source.odd
             except OSError:
                 pass
                 self.why.pop(name, None)
@@ -1028,5 +1042,5 @@ class Live:
                     r.setdefault(key, worker[key])
         rows = [r for r in rows if r["source"] == "run" or r["id"].partition(":")[2] not in self.runs.sessions]
         rows = self.nest(rows)
-        order = ("waiting", "failed", "lost", "done", "stopped", "running")
+        order = ("waiting", "failed", "lost", "running", "done", "stopped")
         return sorted(rows, key=lambda r: (order.index(r["state"]), -r["since"], r["id"]))

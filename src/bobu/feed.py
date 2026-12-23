@@ -1,13 +1,12 @@
 """Stream live state to a parent program as one JSON object per line.
 
 A line is written only when something changed. The parent may write "refresh" to ask for fresh
-quotas, or "refresh claude codex" for some of them. Closing standard input ends the feed, so it
-never outlives its parent.
+quotas, and "hide grok codex" to stop reading these agents, which BOBU_HIDDEN names from the start.
+"hide" alone reads them all again. Closing standard input ends the feed, so it never outlives its parent.
 """
 
 import json
 import os
-import queue
 import sys
 import threading
 import time
@@ -35,8 +34,8 @@ def ask(provider, config=None):
         print(f"{provider} quota: {problem}", file=sys.stderr, flush=True)
 
 
-def refresh(quotas, now, names=(), config=None):
-    for provider in [name for name in PROVIDERS if name in names or not names]:
+def refresh(quotas, now, hidden=(), config=None):
+    for provider in [name for name in PROVIDERS if name not in hidden]:
         pools, at = quotas.get(provider, ({}, 0))
         if None in pools.values() or now - at > FRESH:
             threading.Thread(target=ask, args=(provider,), kwargs={"config": config}, daemon=True).start()
@@ -56,24 +55,26 @@ def snapshot(live, now):
 
 
 def feed(interval=1.0, config=None):
-    asked = queue.SimpleQueue()
+    live, last, asked = Live(), None, threading.Event()
 
     def listen():
         for line in sys.stdin:
             command, *names = line.split() or [""]
             if command == "refresh":
-                asked.put(names)
+                asked.set()
+            elif command == "hide":
+                live.hidden = names
         stop_all()
         os._exit(0)
 
     listener = threading.Thread(target=listen, daemon=True)
     listener.start()
-    live, last = Live(), None
     while True:
         now = time.time()
         state, quotas = snapshot(live, now)
-        while not asked.empty():
-            refresh(quotas, now, asked.get(), config)
+        if asked.is_set():
+            asked.clear()
+            refresh(quotas, now, live.hidden, config)
         if state != last:
             last = state
             try:

@@ -22,6 +22,9 @@ def report(config=None):
     quotas = merge(read_quotas(), live.codex.week, now)
     lines = [f"bobu {__version__}, Python {platform.python_version()}, {platform.platform()}, {sys.getfilesystemencoding()}"]
     for name in PROVIDERS:
+        if name in live.hidden:
+            lines.append(f"{name}: switched off")
+            continue
         if name not in used:
             lines.append(f"{name}: not used here")
             continue
