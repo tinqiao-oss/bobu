@@ -66,9 +66,9 @@ pub struct Screen {
 }
 
 impl Screen {
-    /// 1, or less where the panel is wider than the screen at the scale of Windows.
-    pub fn zoom_to_fit(dpi: f64, work: &Rect) -> f64 {
-        ((work.right - work.left) / (PANEL.0 + 2.0 * GAP) / dpi).clamp(0.5, 1.0)
+    /// The chosen size, or less where the panel is wider than the screen at the scale of Windows.
+    pub fn zoom_to_fit(dpi: f64, work: &Rect, size: f64) -> f64 {
+        ((work.right - work.left) / (PANEL.0 + 2.0 * GAP) / dpi).clamp(0.5, size)
     }
 
     pub fn middle(&self) -> (i32, i32) {
@@ -162,7 +162,7 @@ impl Place {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum View {
-    /// Only while a full-screen window covers its screen.
+    /// While a full-screen window covers its screen, or there is nothing to tell.
     Hidden,
     Pill,
     Open,
@@ -176,7 +176,13 @@ pub struct Input {
     pub here: Screen,
     /// A full-screen window covers the screen of the island.
     pub home_covered: bool,
+    /// It should only be there when something is going on, and nothing is.
+    pub idle: bool,
     pub button: bool,
+    /// The left one, which drags. The right one opens the menu.
+    pub left_button: bool,
+    /// Its menu is open.
+    pub menu: bool,
     /// The topmost window under the cursor is the island.
     pub on_island: bool,
     pub toggled: bool,
@@ -290,12 +296,12 @@ impl Island {
             Motion::Rest => {}
         }
 
-        if pressed && i.on_island && Rect::around(self.center, PANEL, self.screen.scale).has(i.cursor) {
+        if pressed && i.left_button && i.on_island && Rect::around(self.center, PANEL, self.screen.scale).has(i.cursor) {
             self.motion = Motion::Pressed(i.cursor);
             return false;
         }
         let mut close = i.toggled;
-        if self.place.hover_rect(&self.screen).has(i.cursor) {
+        if i.menu || self.place.hover_rect(&self.screen).has(i.cursor) {
             self.entered = true;
             self.left = None;
         } else if self.entered {
@@ -311,7 +317,7 @@ impl Island {
     }
 
     fn resting(&self, i: &Input) -> View {
-        if i.home_covered { View::Hidden } else { View::Pill }
+        if i.home_covered || i.idle { View::Hidden } else { View::Pill }
     }
 
     fn step_closed(&mut self, now: Instant, i: &Input) {
@@ -363,8 +369,8 @@ mod tests {
             let b = screen(5120.0, 2560.0, 1440.0, 1.5);
             let now = Instant::now();
             let input = Input {
-                cursor: (900.0, 700.0), here: a, home_covered: false, button: false,
-                on_island: false, toggled: false,
+                cursor: (900.0, 700.0), here: a, home_covered: false, idle: false, button: false,
+                left_button: true, menu: false, on_island: false, toggled: false,
             };
             let mut d = Desk { isl: Island::new(Place::default(), a, now), now, input, screens: [a, b], dropped: 0 };
             d.wait(50);
@@ -461,6 +467,38 @@ mod tests {
     }
 
     #[test]
+    fn it_can_stay_away_while_nothing_is_going_on() {
+        let mut d = Desk::new();
+        d.input.idle = true;
+        assert_eq!(d.at(2560.0, 36.0, 500), View::Hidden);
+        d.toggle();
+        assert_eq!(d.at(2560.0, 36.0, 500), View::Open);
+        assert_eq!(d.at(2560.0, 700.0, 500), View::Hidden);
+        d.input.idle = false;
+        d.wait(10);
+        assert_eq!(d.isl.view, View::Pill);
+    }
+
+    #[test]
+    fn the_right_button_opens_the_menu_and_does_not_drag() {
+        let mut d = Desk::new();
+        d.toggle();
+        let c = d.isl.center;
+        d.at(c.0, c.1, 30);
+        (d.input.button, d.input.left_button) = (true, false);
+        d.at(c.0 + 100.0, c.1, 50);
+        d.input.button = false;
+        assert!(!d.isl.moving());
+        // It waits for the menu, wherever the cursor goes.
+        d.input.menu = true;
+        assert_eq!(d.at(c.0, 900.0, 9000), View::Open);
+        d.input.menu = false;
+        assert_eq!(d.at(c.0, 900.0, 300), View::Open);
+        assert_eq!(d.at(c.0, 900.0, 300), View::Pill);
+        assert_eq!((d.isl.center, d.dropped), (c, 0));
+    }
+
+    #[test]
     fn shortcut_toggles_and_an_ignored_panel_closes() {
         let mut d = Desk::new();
         assert_eq!(d.isl.view, View::Pill);
@@ -503,10 +541,12 @@ mod tests {
     #[test]
     fn it_shrinks_only_where_it_would_not_fit() {
         let work = |right| Rect { left: 0.0, top: 0.0, right, bottom: 1000.0 };
-        assert_eq!(Screen::zoom_to_fit(1.5, &work(2560.0)), 1.0);
-        assert_eq!(Screen::zoom_to_fit(2.0, &work(1062.0)), 0.75);
-        // A screen that is not there yet.
-        assert_eq!(Screen::zoom_to_fit(1.0, &work(0.0)), 0.5);
+        for size in [0.85, 1.0, 1.2] {
+            assert_eq!(Screen::zoom_to_fit(1.5, &work(2560.0), size), size);
+            assert_eq!(Screen::zoom_to_fit(2.0, &work(1062.0), size), 0.75);
+            // A screen that is not there yet.
+            assert_eq!(Screen::zoom_to_fit(1.0, &work(0.0), size), 0.5);
+        }
     }
 
     #[test]

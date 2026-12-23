@@ -21,6 +21,7 @@ A row turns grey and says how old it is when its quota was not refreshed for an 
 an agent's state or quota can no longer be read, usually because an update changed the format.
 
 - Rest the cursor on the pill, or press `Ctrl+Alt+G`, to open it. Move away to close it.
+- Right-click the open panel or the tray icon for the [settings](#settings).
 - Drag the open panel anywhere. Let go near an edge and it attaches there; let go in the open and it floats.
   It stays where you put it, except that the shortcut brings an attached one to the screen with the cursor. The place is remembered
   (`%APPDATA%\dev.bobu.desktop\place.json`); the tray menu moves it back to the top.
@@ -30,7 +31,7 @@ an agent's state or quota can no longer be read, usually because an update chang
     Otherwise the logo is grey.
   - Small logos with a number next to an agent are the subagents it is running, by who does the work.
   - The ring is the weekly quota left, clockwise from the top. Green and orange mean the same as on the bars.
-    Grok's ring stays empty before version 2, which does not tell its quota.
+    Without a weekly quota, as with an API key or Grok before version 2, there is no ring and no bar.
   - A dot shows that it waits for you (orange), or for ten minutes that it finished (green), that a
     [reported run](../README.md#report-your-own-runs) failed or was cut off (red), or that it stopped
     without a complete reply (yellow, Antigravity and Grok only: failed, for example).
@@ -40,8 +41,20 @@ an agent's state or quota can no longer be read, usually because an update chang
   It leaves out what the logo says already: `6.3 Astra`, `Neon`.
 - It hides from full-screen windows and does not open while a mouse button is held.
 - An agent that was never used on this computer is left out.
-- The tray menu starts it with Windows, switches between English and Chinese, moves it back to the top and quits.
-  At first it is Chinese if the display language or the region of Windows is.
+
+## Settings
+
+They are all in the menu, take effect at once and are kept in `%APPDATA%\dev.bobu.desktop\settings.json`.
+
+- **Size**: small, normal or large. It gets smaller by itself where the panel would not fit on the screen.
+- **Agents**: one that is switched off is not shown, and its quota is not asked for.
+- **Show**: always, or only while something runs, waits for you or has just finished. In between, the shortcut
+  or starting Bobu again opens it.
+- **Shortcut**: `Ctrl+Alt+G`, `Ctrl+Alt+B`, `Ctrl+Shift+Alt+B` or none. A yellow line in the panel tells when another
+  program has it. VS Code uses `Ctrl+Alt+B` for its secondary side bar.
+- Start with Windows, and English or Chinese. At first it is Chinese if the display language or the region of Windows is.
+
+## How it draws
 
 The glass bends and blurs the pixels behind the window. They are read from the screen only while
 the island is visible, used by the shader and dropped; nothing is stored or sent. To avoid

@@ -46,7 +46,9 @@ let frameDirty = true;
 let last = 0;
 let ticking = false;
 let shown = null;
-let fitted = 0;
+let fitted = {};
+// Quotas that were read. One whose week has just ended has no value until it is read again.
+const known = new Set();
 let turn = 0;
 
 // Name, logo, how the `by` of a reported run mentions it, and what the logo already says of a model.
@@ -70,6 +72,7 @@ const TEXT = {
     tasks: (n) => `${n} 个任务正在运行`, none: '当前没有任务', more: (n) => `还有 ${n} 个`,
     noData: '没有数据', offline: '没连上 bobu', noAgents: '没有找到支持的智能体',
     state: '状态', quota: '额度', and: '和', comma: '、', unreadable: (what) => `读不到 ${what}，格式可能变了`,
+    taken: (keys) => `快捷键 ${keys} 被占用，可在右键菜单里换`,
   },
   en: {
     states: { waiting: 'needs you', failed: 'failed', lost: 'was cut off', done: 'finished', stopped: 'stopped' },
@@ -79,6 +82,7 @@ const TEXT = {
     tasks: (n) => (n === 1 ? '1 task running' : `${n} tasks running`), none: 'Nothing running', more: (n) => `${n} more`,
     noData: 'No data', offline: 'Not connected to bobu', noAgents: 'No agent found',
     state: 'status', quota: 'quota', and: '/', comma: ', ', unreadable: (what) => `Can’t read ${what} (new format?)`,
+    taken: (keys) => `${keys} is taken; right-click to change it`,
   },
 };
 let t = TEXT.en;
@@ -153,7 +157,7 @@ function weekLeft(pool) {
 
 // One agent in the pill, followed by the subagents it runs. A light circles the logo while it
 // works, with a number if several of its sessions do. The dot is its most urgent other state.
-// The ring is the quota left, in the colours of the bars in the panel.
+// The ring is the quota left, in the colours of the bars in the panel; without a weekly quota there is none.
 function badge(agent, rows, pool) {
   const on = rows.filter((r) => r.state === 'running').length, subs = chips(rows);
   const unit = el('div', subs.length ? 'unit busy' : 'unit'), box = el('div', on ? 'agent on' : 'agent');
@@ -166,10 +170,12 @@ function badge(agent, rows, pool) {
       'stroke-dasharray': `${to - from} 100`, 'stroke-dashoffset': -from })) c.setAttribute(k, v);
     ring.append(c);
   };
-  arc('track', 0, 100);
-  arc('left', 0, Math.min(left, time));
-  arc('spare', time, left);
-  arc('fast', left, time);
+  if (known.has(agent)) {
+    arc('track', 0, 100);
+    arc('left', 0, Math.min(left, time));
+    arc('spare', time, left);
+    arc('fast', left, time);
+  }
   box.append(ring, logo(agent));
   if (on) {
     const spin = el('i', 'spin');
@@ -212,35 +218,39 @@ function quotaRow(key, agent, pool) {
   return li;
 }
 
-// Which agents the feed no longer understands, most likely because an update changed their files.
-function notice({ state = [], quota = [] } = {}) {
-  const parts = Object.keys(AGENTS).flatMap((k) => {
+// Which agents the feed no longer understands, most likely because an update changed their files,
+// and the shortcut if another program has it.
+function notices(agents, { state = [], quota = [] } = {}, taken) {
+  const parts = agents.flatMap((k) => {
     const what = [state.includes(k) && t.state, quota.includes(k) && t.quota].filter(Boolean).join(t.and);
     return what ? `${AGENTS[k][0]} ${what}` : [];
   });
-  return parts.length ? [el('li', 'notice', t.unreadable(parts.join(t.comma)))] : [];
+  const lines = [parts.length && t.unreadable(parts.join(t.comma)), taken && t.taken(taken)];
+  return lines.filter(Boolean).map((text) => el('li', 'notice', text));
 }
 
-function render({ edge, data, lang }) {
+function render({ edge, data, lang, hidden, taken }) {
   t = TEXT[lang] ?? TEXT.en;
   document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
-  const rows = data?.rows ?? [];
+  const agents = Object.keys(AGENTS).filter((k) => !hidden.includes(k));
+  const rows = (data?.rows ?? []).filter((r) => !hidden.includes(agentOf(r)));
   // Agents that were never used here stay away, unless there are none at all.
-  const used = Object.keys(AGENTS).filter((k) => data?.agents?.includes(k) || rows.some((r) => agentOf(r) === k));
-  const mine = used.length ? used : Object.keys(AGENTS);
+  const used = agents.filter((k) => data?.agents?.includes(k) || rows.some((r) => agentOf(r) === k));
+  const mine = used.length ? used : agents;
+  for (const key of Object.keys(data?.quota ?? {})) known.add(key);
   const running = rows.filter((r) => r.state === 'running');
   const top = rows.find((r) => r.state !== 'running');
   const state = top?.state ?? 'calm';
 
-  const tall = edge === 'left' || edge === 'right', agents = $('agents');
+  const tall = edge === 'left' || edge === 'right', units = $('agents');
   $('pill').className = tall ? 'tall' : '';
-  agents.replaceChildren(...mine.map((k) => badge(k, rows.filter((r) => agentOf(r) === k), data?.quota[k])));
+  units.replaceChildren(...mine.map((k) => badge(k, rows.filter((r) => agentOf(r) === k), data?.quota[k])));
   // An even number keeps the pill, which is centred, on whole pixels. What does not fit gets smaller.
-  agents.style.zoom = 1;
-  const size = tall ? agents.offsetHeight : agents.offsetWidth, room = LONGEST[tall ? 1 : 0] - 16;
-  if (size > room) agents.style.zoom = room / size;
-  const length = Math.min(room, Math.ceil(size / 2) * 2) + 16;
-  if (length !== fitted) invoke('fit', { length: fitted = length });
+  units.style.zoom = 1;
+  const size = tall ? units.offsetHeight : units.offsetWidth, room = LONGEST[tall ? 1 : 0] - 16;
+  if (size > room) units.style.zoom = room / size;
+  const length = Math.min(room, Math.ceil(size / 2) * 2) + 16, busy = rows.length > 0;
+  if (length !== fitted.length || busy !== fitted.busy) invoke('fit', fitted = { length, busy });
 
   const label = $('label');
   label.className = state;
@@ -251,7 +261,7 @@ function render({ edge, data, lang }) {
     : running.length ? t.tasks(running.length) : used.length ? t.none : t.noAgents;
 
   const rest = rows.filter((r) => r !== top);
-  const note = notice(data?.unreadable), lines = 3 - note.length;
+  const note = notices(agents, data?.unreadable, taken), lines = 3 - note.length;
   const fits = rest.length > lines ? lines - 1 : lines;
   // Lines that are left name the subagents, the first rows first.
   let free = lines - rest.length;
@@ -271,9 +281,10 @@ function render({ edge, data, lang }) {
   }
   $('running').replaceChildren(...items, ...note);
 
-  // Grok 1 does not tell its quota.
-  const pools = POOLS.filter(([key]) => mine.includes(key.split('_')[0]) && (key !== 'grok' || data?.quota.grok));
-  [$('left').textContent, $('resets').textContent] = pools.length ? [t.left, t.resets] : ['', ''];
+  // Without a weekly limit, for example with an API key, there is no quota to show.
+  const pools = POOLS.filter(([key]) => mine.includes(key.split('_')[0]) && known.has(key));
+  $('panel').classList.toggle('bare', !pools.length);
+  [$('left').textContent, $('resets').textContent] = [t.left, t.resets];
   $('quota').className = pools.length > 4 ? 'dense' : '';
   $('quota').replaceChildren(...pools.map(([key, agent]) => quotaRow(key, agent, data?.quota[key])));
 }
@@ -372,7 +383,7 @@ async function show(data) {
 // Times move on even when nothing else changes.
 setInterval(() => { if (shown && view !== 'hidden') render(shown); }, 15000);
 addEventListener('resize', () => { frameDirty = true; wake(); });
-addEventListener('contextmenu', (e) => e.preventDefault());
+addEventListener('contextmenu', (e) => { e.preventDefault(); invoke('open_menu'); });
 await listen('view', (e) => show(e.payload));
 const first = await invoke('state');
 if (!shown) show(first);

@@ -47,6 +47,9 @@ ul { list-style: none; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: #ff8a3d; flex: none; }
 #panel { position: absolute; top: 0; left: 50%; width: 680px; height: 196px; margin-left: -340px; padding: 26px 32px 26px; display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 3fr); gap: 0 36px; }
 #panel section { display: flex; flex-direction: column; }
+/* Nobody has a weekly quota. */
+#panel.bare { grid-template-columns: minmax(0, 1fr); }
+#panel.bare section + section { display: none; }
 #panel p { font-size: 14px; line-height: 20px; }
 #label { display: flex; align-items: center; gap: 8px; color: #ffb98a; }
 #panel img { width: 16px; height: 16px; flex: none; }

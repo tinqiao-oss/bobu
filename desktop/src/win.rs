@@ -98,7 +98,8 @@ pub fn signalled(event: HANDLE) -> bool {
     !event.is_null() && unsafe { WaitForSingleObject(event, 0) == WAIT_OBJECT_0 }
 }
 
-pub fn screen_at(x: i32, y: i32) -> Screen {
+/// The screen at this point, for an island of this size.
+pub fn screen_at(x: i32, y: i32, size: f64) -> Screen {
     unsafe {
         let m = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
         let mut info: MONITORINFO = std::mem::zeroed();
@@ -110,7 +111,7 @@ pub fn screen_at(x: i32, y: i32) -> Screen {
         let rect = |r: RECT| Rect { left: r.left as f64, top: r.top as f64, right: r.right as f64, bottom: r.bottom as f64 };
         let work = rect(info.rcWork);
         let dpi = dx as f64 / 96.0;
-        let zoom = Screen::zoom_to_fit(dpi, &work);
+        let zoom = Screen::zoom_to_fit(dpi, &work, size);
         Screen {
             area: rect(r),
             work,
@@ -126,16 +127,25 @@ pub fn cursor() -> (i32, i32) {
     (p.x, p.y)
 }
 
-pub fn button_down() -> bool {
-    unsafe { [VK_LBUTTON, VK_RBUTTON].iter().any(|k| GetAsyncKeyState(*k as i32) < 0) }
+/// Whether the left and the right button are down.
+pub fn buttons() -> (bool, bool) {
+    let down = |k: u16| unsafe { GetAsyncKeyState(k as i32) } < 0;
+    (down(VK_LBUTTON), down(VK_RBUTTON))
 }
 
-/// Must run on the thread that later calls `hotkey_pressed`.
-pub fn register_hotkey() -> bool {
-    unsafe { RegisterHotKey(null_mut(), 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, b'G' as u32) != 0 }
+/// Replaces the last shortcut with these keys, such as "Ctrl+Alt+G". False when another program has them.
+/// Must run on the thread that later calls `shortcut_pressed`.
+pub fn set_shortcut(keys: Option<&str>) -> bool {
+    unsafe {
+        UnregisterHotKey(null_mut(), 1);
+        let Some(keys) = keys else { return true };
+        let shift = if keys.contains("Shift") { MOD_SHIFT } else { 0 };
+        let letter = keys.as_bytes()[keys.len() - 1] as u32;
+        RegisterHotKey(null_mut(), 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT | shift, letter) != 0
+    }
 }
 
-pub fn hotkey_pressed() -> bool {
+pub fn shortcut_pressed() -> bool {
     let mut hit = false;
     unsafe {
         let mut msg: MSG = std::mem::zeroed();
@@ -175,6 +185,20 @@ pub fn prepare(hwnd: HWND) {
         // Keeps our own pixels out of `backdrop`; screenshots and recordings skip the island too.
         if SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) == 0 {
             eprintln!("capture exclusion failed: {}", GetLastError());
+        }
+    }
+}
+
+/// The window that has the keyboard.
+pub fn in_front() -> Handle {
+    unsafe { Handle(GetForegroundWindow()) }
+}
+
+/// Give the keyboard back to this window if ours still has it.
+pub fn bring_back(window: Handle, own: HWND) {
+    unsafe {
+        if GetForegroundWindow() == own {
+            SetForegroundWindow(window.0);
         }
     }
 }

@@ -1,4 +1,5 @@
 //! Runs `bobu feed` in the background and keeps its latest line.
+use crate::settings::Settings;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::os::windows::process::CommandExt;
@@ -10,11 +11,12 @@ use std::time::Duration;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const RETRY: Duration = Duration::from_secs(10);
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Feed {
     /// None while the feed is not running.
     latest: Arc<Mutex<Option<Value>>>,
     input: Arc<Mutex<Option<ChildStdin>>>,
+    settings: Arc<Mutex<Settings>>,
 }
 
 /// The installer puts a Python runtime next to the program; otherwise `bobu` has to be on PATH.
@@ -57,8 +59,8 @@ fn command(config: &Option<PathBuf>) -> Option<Vec<String>> {
 }
 
 impl Feed {
-    pub fn start(config: Option<PathBuf>) -> Feed {
-        let feed = Feed::default();
+    pub fn start(config: Option<PathBuf>, settings: Arc<Mutex<Settings>>) -> Feed {
+        let feed = Feed { latest: Arc::default(), input: Arc::default(), settings };
         let own = feed.clone();
         let mut first = true;
         std::thread::spawn(move || loop {
@@ -104,10 +106,11 @@ impl Feed {
         self.latest.lock().unwrap().clone()
     }
 
-    /// Ask for fresh quotas; the feed ignores this while they are recent.
+    /// Ask for fresh quotas of the agents that are shown; the feed ignores this while they are recent.
     pub fn refresh(&self) {
+        let line = self.settings.lock().unwrap().refresh() + "\n";
         if let Some(input) = self.input.lock().unwrap().as_mut() {
-            let _ = input.write_all(b"refresh\n").and_then(|_| input.flush());
+            let _ = input.write_all(line.as_bytes()).and_then(|_| input.flush());
         }
     }
 }

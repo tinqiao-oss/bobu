@@ -25,7 +25,7 @@ bobu status
 ```
 
 - `bobu status` prints the current state as JSON.
-- `bobu feed` prints one JSON line whenever something changes and ends when its standard input closes. The island runs this. Writing `refresh` to its standard input refreshes quotas older than ten minutes.
+- `bobu feed` prints one JSON line whenever something changes and ends when its standard input closes. The island runs this. Writing `refresh` to its standard input refreshes quotas older than ten minutes, `refresh claude codex` only those of the agents it names.
 - `bobu refresh-quota [claude|codex|antigravity|grok]` asks the official command-line tools for current quotas.
 
 ```json
@@ -49,7 +49,7 @@ A row with running subagents lists them as `subs`, each with a `source` and a `t
 - Antigravity: last activity and whether something still runs, from its conversation index, and the status of the last steps, from the conversation's own database. A conversation that ended without a complete reply, for example because it was cancelled or failed, shows as stopped.
 - Grok: the open sessions, from `~/.grok/active_sessions.json`. Grok 1 writes each turn, approval and question to the session's `events.jsonl`. For Grok 2, turns come from `~/.grok/logs/unified.jsonl`, and approvals and questions from the log of its background service. An MCP tool that waits for approval there still shows as running. Runs with `-p` are left out.
 
-None of these formats is documented, so an update to a tool may break them. `unreadable` then names the tools whose `state` files have looked unfamiliar for a minute, or whose last `quota` answer could not be understood. A value that keeps its form but changes its meaning goes unnoticed. The `at` of a quota is when it was read.
+None of these formats is documented, so an update to a tool may break them. `unreadable` then names the tools whose `state` files have looked unfamiliar for a minute, or whose last `quota` answer could not be understood (for two weeks at most: the account may have changed to one without a weekly limit). A value that keeps its form but changes its meaning goes unnoticed. The `at` of a quota is when it was read.
 
 ## Report your own runs
 

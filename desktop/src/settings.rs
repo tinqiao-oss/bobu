@@ -1,0 +1,166 @@
+//! What the menu can change. It is kept in settings.json.
+use serde_json::{json, Value};
+
+/// In English and in Chinese.
+pub type Text = [&'static str; 2];
+
+pub struct Choice {
+    pub key: &'static str,
+    pub title: Text,
+    /// Each as it is written in the file and in the menu.
+    pub options: &'static [(&'static str, Text)],
+    usual: usize,
+}
+
+const SIZE: usize = 0;
+const SHOW: usize = 1;
+const SHORTCUT: usize = 2;
+pub const CHOICES: [Choice; 3] = [
+    Choice {
+        key: "size",
+        title: ["Size", "大小"],
+        options: &[("small", ["Small", "小"]), ("normal", ["Normal", "标准"]), ("large", ["Large", "大"])],
+        usual: 1,
+    },
+    Choice {
+        key: "show",
+        title: ["Show", "平时显示"],
+        options: &[("always", ["Always", "一直显示"]), ("busy", ["Only when something is going on", "有事才出现"])],
+        usual: 0,
+    },
+    Choice {
+        key: "shortcut",
+        title: ["Shortcut", "快捷键"],
+        options: &[("ctrl+alt+g", ["Ctrl+Alt+G"; 2]), ("ctrl+alt+b", ["Ctrl+Alt+B"; 2]),
+                   ("ctrl+shift+alt+b", ["Ctrl+Shift+Alt+B"; 2]), ("off", ["Off", "关闭"])],
+        usual: 0,
+    },
+];
+
+/// Named as in the feed, and in the menu.
+pub const AGENTS: [(&str, &str); 4] =
+    [("claude", "Claude"), ("codex", "Codex"), ("antigravity", "Antigravity"), ("grok", "Grok")];
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Settings {
+    pub chinese: bool,
+    /// Which option of each of the `CHOICES`.
+    pub picked: [usize; CHOICES.len()],
+    /// The agents that are switched off, never all of them.
+    pub hidden: Vec<&'static str>,
+}
+
+impl Settings {
+    /// Whatever is missing or unknown stays as usual.
+    pub fn read(saved: &Value, speaks_chinese: bool) -> Settings {
+        let mut hidden: Vec<_> = AGENTS.iter().map(|a| a.0).collect();
+        hidden.retain(|a| saved["hidden"].as_array().is_some_and(|off| off.iter().any(|v| v == a)));
+        if hidden.len() == AGENTS.len() {
+            hidden.clear();
+        }
+        Settings {
+            chinese: saved["language"].as_str().map_or(speaks_chinese, |l| l == "zh"),
+            picked: CHOICES.map(|c| c.options.iter().position(|o| saved[c.key] == o.0).unwrap_or(c.usual)),
+            hidden,
+        }
+    }
+
+    pub fn write(&self) -> Value {
+        let mut v = json!({"language": if self.chinese { "zh" } else { "en" }, "hidden": self.hidden});
+        for (c, n) in CHOICES.iter().zip(self.picked) {
+            v[c.key] = c.options[n].0.into();
+        }
+        v
+    }
+
+    /// Apply a menu entry: "language", "agent:grok" to switch it on or off, or "size:small".
+    pub fn change(&mut self, id: &str) {
+        let (key, value) = id.split_once(':').unwrap_or((id, ""));
+        if key == "language" {
+            self.chinese = !self.chinese;
+        } else if let Some(agent) = AGENTS.iter().find(|a| key == "agent" && a.0 == value) {
+            if self.hidden.contains(&agent.0) {
+                self.hidden.retain(|a| *a != agent.0);
+            } else if self.hidden.len() + 1 < AGENTS.len() {
+                self.hidden.push(agent.0);
+            }
+        } else if let Some(i) = CHOICES.iter().position(|c| c.key == key) {
+            self.picked[i] = CHOICES[i].options.iter().position(|o| o.0 == value).unwrap_or(self.picked[i]);
+        }
+    }
+
+    pub fn size(&self) -> f64 {
+        [0.85, 1.0, 1.2][self.picked[SIZE]]
+    }
+
+    pub fn only_when_busy(&self) -> bool {
+        self.picked[SHOW] == 1
+    }
+
+    /// The keys as they are shown, or None when it is off.
+    pub fn shortcut(&self) -> Option<&'static str> {
+        let (name, text) = CHOICES[SHORTCUT].options[self.picked[SHORTCUT]];
+        (name != "off").then_some(text[0])
+    }
+
+    /// The line that asks the feed for quotas. Without names it means all.
+    pub fn refresh(&self) -> String {
+        let mut line = String::from("refresh");
+        if !self.hidden.is_empty() {
+            for (name, _) in AGENTS.iter().filter(|a| !self.hidden.contains(&a.0)) {
+                line = line + " " + name;
+            }
+        }
+        line
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_damaged_file_changes_nothing() {
+        let usual = Settings { chinese: true, picked: [1, 0, 0], hidden: vec![] };
+        for saved in [Value::Null, json!([1]), json!({"size": "huge", "show": 1, "shortcut": null, "hidden": "grok"}),
+                      json!({"hidden": ["claude", "codex", "antigravity", "grok"]})] {
+            assert_eq!(Settings::read(&saved, true), usual, "{saved}");
+        }
+        // As written before there was more than the language.
+        assert_eq!(Settings::read(&json!({"language": "en"}), true), Settings { chinese: false, ..usual });
+    }
+
+    #[test]
+    fn every_menu_entry_is_kept() {
+        for (i, c) in CHOICES.iter().enumerate() {
+            for (n, o) in c.options.iter().enumerate() {
+                let mut s = Settings::read(&Value::Null, false);
+                s.change(&format!("{}:{}", c.key, o.0));
+                s.change("language");
+                s.change("agent:grok");
+                assert_eq!((s.picked[i], s.chinese, &s.hidden), (n, true, &vec!["grok"]));
+                assert_eq!(Settings::read(&s.write(), false), s);
+            }
+        }
+    }
+
+    #[test]
+    fn one_agent_always_stays() {
+        let mut s = Settings::read(&Value::Null, false);
+        assert_eq!(s.refresh(), "refresh");
+        for name in ["codex", "grok", "claude", "antigravity"] {
+            s.change(&format!("agent:{name}"));
+        }
+        assert_eq!(s.refresh(), "refresh antigravity");
+        s.change("agent:codex");
+        assert_eq!(s.refresh(), "refresh codex antigravity");
+    }
+
+    #[test]
+    fn the_shortcut_can_be_off() {
+        let mut s = Settings::read(&Value::Null, false);
+        assert_eq!(s.shortcut(), Some("Ctrl+Alt+G"));
+        s.change("shortcut:off");
+        assert_eq!(s.shortcut(), None);
+    }
+}

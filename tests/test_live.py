@@ -802,12 +802,18 @@ class Feed(Cases):
         state, _ = feed.snapshot(reader, NOW)
         self.assertEqual(state["unreadable"]["quota"], ["claude"])
         self.assertEqual(state["quota"]["claude"], {"left": 40, "resets": None, "at": (NOW - 90) // 60 * 60})
+        # An account that changed to one without a weekly limit is not reported for ever.
+        self.assertEqual(feed.snapshot(reader, NOW + 15 * 86400)[0]["unreadable"]["quota"], [])
 
     def test_refresh_only_when_old(self):
         with patch.object(feed, "refresh_quota") as call:
             feed.refresh({"claude": ({"claude": 1}, NOW - 10), "codex": ({"codex": 1}, NOW - 601), "antigravity": ({}, NOW)}, NOW)
             time.sleep(.1)
-        self.assertEqual({c.args[0] for c in call.call_args_list}, {"codex", "antigravity", "grok"})
+            self.assertEqual({c.args[0] for c in call.call_args_list}, {"codex", "antigravity", "grok"})
+            call.reset_mock()
+            feed.refresh({}, NOW, ["grok", "claude", "other"])
+            time.sleep(.1)
+            self.assertEqual({c.args[0] for c in call.call_args_list}, {"claude", "grok"})
 
     def test_ends_the_quota_commands_too(self):
         script, seen = self.home / "slow.py", self.home / "pid"
@@ -816,7 +822,7 @@ class Feed(Cases):
             "claude": [sys.executable, str(script), str(seen)], "codex": None, "antigravity": None, "grok": None}})
         env = {**os.environ, "PYTHONPATH": str(Path(live.__file__).parents[1])}
         process = subprocess.Popen([sys.executable, "-m", "bobu", "feed"], env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
-        process.stdin.write(b"refresh\n")
+        process.stdin.write(b"refresh grok claude\n")
         process.stdin.flush()
         until = time.time() + 20
         while time.time() < until and not (seen.is_file() and seen.read_text()):

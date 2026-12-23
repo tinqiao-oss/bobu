@@ -1,17 +1,19 @@
 """Stream live state to a parent program as one JSON object per line.
 
-A line is written only when something changed. The parent may write "refresh" to ask for
-fresh quotas; closing standard input ends the feed, so it never outlives its parent.
+A line is written only when something changed. The parent may write "refresh" to ask for fresh
+quotas, or "refresh claude codex" for some of them. Closing standard input ends the feed, so it
+never outlives its parent.
 """
 
 import json
 import os
+import queue
 import sys
 import threading
 import time
 
 from .live import Live
-from .quota import PROVIDERS, read_quotas, refresh_quota, stop_all, unreadable_since
+from .quota import PROVIDERS, WEEK, read_quotas, refresh_quota, stop_all, unreadable_since
 
 FRESH = 600
 
@@ -24,8 +26,8 @@ def merge(saved, codex, now):
             for name, (pools, at) in saved.items()}
 
 
-def refresh(quotas, now, config=None):
-    for provider in PROVIDERS:
+def refresh(quotas, now, names=(), config=None):
+    for provider in [name for name in PROVIDERS if name in names or not names]:
         pools, at = quotas.get(provider, ({}, 0))
         if not pools or now - at > FRESH:
             threading.Thread(target=refresh_quota, args=(provider,), kwargs={"config": config}, daemon=True).start()
@@ -40,17 +42,19 @@ def snapshot(live, now):
         # Codex sessions renew theirs all the time, so whole minutes are enough.
         "quota": {k: {**v, "at": int(at // 60 * 60)} for pools, at in quotas.values() for k, v in pools.items()},
         "unreadable": {"state": live.unreadable(now),
-                       "quota": [name for name, (_, at) in quotas.items() if unreadable_since(name) > at]},
+                       # After two weeks without one, the account no longer has a weekly limit.
+                       "quota": [name for name, (_, at) in quotas.items() if unreadable_since(name) > at > now - 2 * WEEK]},
     }, quotas
 
 
 def feed(interval=1.0, config=None):
-    asked = threading.Event()
+    asked = queue.SimpleQueue()
 
     def listen():
         for line in sys.stdin:
-            if line.strip() == "refresh":
-                asked.set()
+            command, *names = line.split() or [""]
+            if command == "refresh":
+                asked.put(names)
         stop_all()
         os._exit(0)
 
@@ -60,9 +64,8 @@ def feed(interval=1.0, config=None):
     while True:
         now = time.time()
         state, quotas = snapshot(live, now)
-        if asked.is_set():
-            asked.clear()
-            refresh(quotas, now, config=config)
+        while not asked.empty():
+            refresh(quotas, now, asked.get(), config)
         if state != last:
             last = state
             try:
