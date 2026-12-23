@@ -53,6 +53,20 @@ class ClaudeSessions(Cases):
         self.session("a", "idle")
         self.assertEqual(self.rows(reader)["a"]["state"], "done")
 
+    def test_a_reopened_session_is_not_done(self):
+        reader = live.Claude()
+        self.session("a", "busy", promptedAt=(NOW - 90) * 1000)
+        self.rows(reader)
+        # Reloading the editor resumes the session in a new process, idle from the start.
+        self.session("a", "idle", pid=os.getppid())
+        self.assertEqual(self.rows(reader), {})
+        self.session("a", "idle", pid=os.getppid(), startedAt=(NOW - 5) * 1000, promptedAt=(NOW - 90) * 1000)
+        self.assertEqual(self.rows(reader), {})
+        self.session("a", "busy", pid=os.getppid())
+        self.rows(reader)
+        self.session("a", "idle", pid=os.getppid())
+        self.assertEqual(self.rows(reader)["a"]["state"], "done")
+
     def test_a_half_written_file_keeps_its_row(self):
         reader = live.Claude()
         self.session("a", "busy")

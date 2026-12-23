@@ -139,13 +139,16 @@ class Claude:
             if not session or not session.replace("-", "").isalnum() or type(changed) not in (int, float):
                 continue
             changed /= 1000
+            prompted, opened = data.get("promptedAt"), data.get("startedAt")
+            prompted = prompted / 1000 if type(prompted) in (int, float) else None
+            opened = opened / 1000 if type(opened) in (int, float) else 0
+            # A session resumed in a new process starts out idle, and has not finished anything there.
             if status in ("busy", "waiting"):
-                self.busy.add(session)
+                self.busy.add((pid, session))
                 state = "waiting" if status == "waiting" else "running"
-                prompted = data.get("promptedAt")
-                if state == "running" and type(prompted) in (int, float):
-                    changed = prompted / 1000
-            elif status == "idle" and now - changed < DONE_FOR and (session in self.busy or data.get("promptedAt")):
+                if state == "running" and prompted:
+                    changed = prompted
+            elif status == "idle" and now - changed < DONE_FOR and ((pid, session) in self.busy or prompted and prompted >= opened):
                 state = "done"
             else:
                 state = "idle"
