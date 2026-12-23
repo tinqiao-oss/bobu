@@ -1,13 +1,13 @@
-# Glancery desktop island
+# Bobu desktop island
 
 A small liquid-glass island on the desktop. It shows which agent waits for you, what just
 finished, what is running and how much of each weekly quota is left. Windows only for now.
 
-It runs `glancery feed`, which changes no agent configuration. The [installer](../README.md#install-on-windows) brings
-that along. Without it, if `glancery` is not on `PATH`, name the command in `%APPDATA%\dev.glancery.desktop\config.json`:
+It runs `bobu feed`, which changes no agent configuration. The [installer](../README.md#install-on-windows) brings
+that along. Without it, if `bobu` is not on `PATH`, name the command in `%APPDATA%\dev.bobu.desktop\config.json`:
 
 ```json
-{"feed": ["C:/path/to/python.exe", "-m", "glancery", "feed"]}
+{"feed": ["C:/path/to/python.exe", "-m", "bobu", "feed"]}
 ```
 
 Quotas are refreshed through the official command-line tools when the island starts or opens and
@@ -23,7 +23,7 @@ an agent's state or quota can no longer be read, usually because an update chang
 - Rest the cursor on the pill, or press `Ctrl+Alt+G`, to open it. Move away to close it.
 - Drag the open panel anywhere. Let go near an edge and it attaches there; let go in the open and it floats.
   It stays where you put it, except that the shortcut brings an attached one to the screen with the cursor. The place is remembered
-  (`%APPDATA%\dev.glancery.desktop\place.json`); the tray menu moves it back to the top.
+  (`%APPDATA%\dev.bobu.desktop\place.json`); the tray menu moves it back to the top.
 - Closed, it is a small pill with one logo each for Claude, Codex, Antigravity and Grok, stacked on the left and right edges. Clicks go through it.
   Work of others, such as MiniMax, has a dot instead of a logo.
   - A light circles the logo while that agent works, with a number when several of its conversations do.
@@ -52,5 +52,5 @@ The logos belong to Anthropic, OpenAI and Google and only name their products. T
 
 ```
 cargo build --release
-target/release/glancery-desktop.exe
+target/release/bobu-desktop.exe
 ```

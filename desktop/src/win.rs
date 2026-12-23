@@ -20,7 +20,7 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 
-const QUIT: &str = "Local\\GlanceryDesktopQuit";
+const QUIT: &str = "Local\\BobuDesktopQuit";
 
 /// Signalled when an installer wants this instance to end.
 pub fn quit_event() -> Handle {
@@ -85,7 +85,7 @@ fn command_line() -> Option<String> {
 /// None when another instance is running; that one is told to open.
 pub fn single_instance() -> Option<Handle> {
     unsafe {
-        let event = CreateEventW(null(), 0, 0, wide("Local\\GlanceryDesktopToggle").as_ptr());
+        let event = CreateEventW(null(), 0, 0, wide("Local\\BobuDesktopToggle").as_ptr());
         if GetLastError() == ERROR_ALREADY_EXISTS {
             SetEvent(event);
             return None;
@@ -282,7 +282,7 @@ mod tests {
 
     #[test]
     fn autostart_can_be_switched() {
-        let name = format!("GlanceryTest{}", std::process::id());
+        let name = format!("BobuTest{}", std::process::id());
         assert!(!starts_with_windows(&name));
         assert!(start_with_windows(&name, true) && starts_with_windows(&name));
         assert!(start_with_windows(&name, false) && !starts_with_windows(&name));

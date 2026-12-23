@@ -11,7 +11,7 @@ from .quota import PROVIDERS, refresh_quota
 
 
 def main(argv=None):
-    root = argparse.ArgumentParser(prog="glancery")
+    root = argparse.ArgumentParser(prog="bobu")
     root.add_argument("--version", action="version", version=__version__)
     commands = root.add_subparsers(dest="action", required=True)
     stream = commands.add_parser("feed", help="Stream live state as JSON lines")

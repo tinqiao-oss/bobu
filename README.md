@@ -1,15 +1,15 @@
-# Glancery
+# Bobu
 
 See at a glance which coding agent is waiting for you, what is running, and whether your weekly quotas will last. It covers Claude Code, OpenAI Codex, Google Antigravity and Grok Build on one machine.
 
 It installs no hooks and changes no agent configuration. It has two parts:
 
-- `glancery`, a Python 3.10+ package without dependencies, reads the state.
+- `bobu`, a Python 3.10+ package without dependencies, reads the state.
 - The [desktop island](desktop/README.md) shows it. Windows only for now.
 
 ## Install on Windows
 
-The installer needs no Python and no administrator rights, and offers to start Glancery with Windows. It is not signed, so Windows may warn about an unknown publisher. Build it with [Rust](https://rustup.rs) and [Inno Setup 6](https://jrsoftware.org/isdl.php):
+The installer needs no Python and no administrator rights, and offers to start Bobu with Windows. It is not signed, so Windows may warn about an unknown publisher. Build it with [Rust](https://rustup.rs) and [Inno Setup 6](https://jrsoftware.org/isdl.php):
 
 ```sh
 python installer/build.py
@@ -21,12 +21,12 @@ It bundles the Python that runs this script. Uninstalling keeps the last quotas 
 
 ```sh
 python -m pip install .
-glancery status
+bobu status
 ```
 
-- `glancery status` prints the current state as JSON.
-- `glancery feed` prints one JSON line whenever something changes and ends when its standard input closes. The island runs this. Writing `refresh` to its standard input refreshes quotas older than ten minutes.
-- `glancery refresh-quota [claude|codex|antigravity|grok]` asks the official command-line tools for current quotas.
+- `bobu status` prints the current state as JSON.
+- `bobu feed` prints one JSON line whenever something changes and ends when its standard input closes. The island runs this. Writing `refresh` to its standard input refreshes quotas older than ten minutes.
+- `bobu refresh-quota [claude|codex|antigravity|grok]` asks the official command-line tools for current quotas.
 
 ```json
 {"agents": ["claude", "codex"],
@@ -68,19 +68,19 @@ Only weekly limits are shown. Grok gives it out since version 2. Antigravity has
 
 Codex is asked through `codex app-server`, Antigravity through `agy usage --json`, Grok through `grok usage --json` and Claude through `claude -p "/usage"`, which calls no model. These tools handle their own sign-in and may contact their providers. Each is asked at most once every five minutes, failed attempts included. A failed attempt keeps the last value.
 
-To use a different binary or wrapper, put an optional `config.json` in the [state folder](#privacy). Both `glancery feed` and `glancery refresh-quota` accept `--config <path>` to require a specific file instead.
+To use a different binary or wrapper, put an optional `config.json` in the [state folder](#privacy). Both `bobu feed` and `bobu refresh-quota` accept `--config <path>` to require a specific file instead.
 
 ```json
 {"commands": {"claude": ["/absolute/path/to/wrapper", "--flag"], "codex": null}}
 ```
 
-Start each command with an absolute path to an executable. On Windows, use an executable directly because batch files can change quoted arguments. Glancery appends the usual quota arguments. Use `null` to disable refreshes for a provider, or omit it to keep the usual lookup. An invalid or unreadable file, or a missing required file, blocks all quota commands.
+Start each command with an absolute path to an executable. On Windows, use an executable directly because batch files can change quoted arguments. Bobu appends the usual quota arguments. Use `null` to disable refreshes for a provider, or omit it to keep the usual lookup. An invalid or unreadable file, or a missing required file, blocks all quota commands.
 
 ## Privacy
 
-Glancery never reads credentials and sends nothing anywhere itself. Of the conversations it uses only the title, the times and whether a turn was interrupted. A title can reveal what a task is about.
+Bobu never reads credentials and sends nothing anywhere itself. Of the conversations it uses only the title, the times and whether a turn was interrupted. A title can reveal what a task is about.
 
-Its folder holds the last quotas, the optional `config.json` and the run files that other programs put there. It is `%LOCALAPPDATA%\glancery` on Windows, `~/Library/Application Support/glancery` on macOS and `~/.local/state/glancery` on Linux. Set `GLANCERY_HOME` to move this.
+Its folder holds the last quotas, the optional `config.json` and the run files that other programs put there. It is `%LOCALAPPDATA%\bobu` on Windows, `~/Library/Application Support/bobu` on macOS and `~/.local/state/bobu` on Linux. Set `BOBU_HOME` to move this.
 
 ## Development
 

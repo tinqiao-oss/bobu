@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from glancery import cli, feed, quota, store
+from bobu import cli, feed, quota, store
 from support import LocalCase
 
 

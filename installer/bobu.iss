@@ -1,10 +1,10 @@
 ﻿; Built by build.py, which passes Version and Out.
 [Setup]
 AppId={{7B0E6C52-3C1D-4E0B-9B53-6B2B5D0F6A11}
-AppName=Glancery
+AppName=Bobu
 AppVersion={#Version}
 AppPublisher=Tinqiao Technology
-DefaultDirName={localappdata}\Programs\Glancery
+DefaultDirName={localappdata}\Programs\Bobu
 DisableProgramGroupPage=yes
 ; Always the same folder: an update clears its runtime folder.
 DisableDirPage=yes
@@ -15,10 +15,10 @@ ArchitecturesInstallIn64BitMode=x64compatible
 ; Windows 10 2004 is the first that can keep a window out of screen captures.
 MinVersion=10.0.19041
 OutputDir={#Out}
-OutputBaseFilename=Glancery-{#Version}-setup
+OutputBaseFilename=Bobu-{#Version}-setup
 SetupIconFile=..\desktop\icons\icon.ico
-UninstallDisplayIcon={app}\Glancery.exe
-UninstallDisplayName=Glancery
+UninstallDisplayIcon={app}\Bobu.exe
+UninstallDisplayName=Bobu
 LicenseFile=..\LICENSE
 Compression=lzma2/max
 SolidCompression=yes
@@ -36,10 +36,10 @@ Name: "zh"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 
 [CustomMessages]
 en.Autostart=Start with Windows
-en.WebView=Glancery needs the Microsoft Edge WebView2 Runtime, which is missing on this computer. Open Microsoft's download page now?
+en.WebView=Bobu needs the Microsoft Edge WebView2 Runtime, which is missing on this computer. Open Microsoft's download page now?
 #ifdef Chinese
 zh.Autostart=开机自动启动
-zh.WebView=Glancery 需要 Microsoft Edge WebView2 运行时，这台电脑上没有。现在打开微软的下载页吗？
+zh.WebView=Bobu 需要 Microsoft Edge WebView2 运行时，这台电脑上没有。现在打开微软的下载页吗？
 #endif
 
 [Tasks]
@@ -53,17 +53,17 @@ Type: filesandordirs; Name: "{app}\runtime"
 Source: "{#Out}\files\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
 [Icons]
-Name: "{userprograms}\Glancery"; Filename: "{app}\Glancery.exe"
+Name: "{userprograms}\Bobu"; Filename: "{app}\Bobu.exe"
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Glancery"; ValueData: """{app}\Glancery.exe"""; Tasks: autostart
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Glancery"; Flags: deletevalue; Tasks: not autostart; Check: StartsThisCopy
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Bobu"; ValueData: """{app}\Bobu.exe"""; Tasks: autostart
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Bobu"; Flags: deletevalue; Tasks: not autostart; Check: StartsThisCopy
 
 [Run]
-Filename: "{app}\Glancery.exe"; Description: "{cm:LaunchProgram,Glancery}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Bobu.exe"; Description: "{cm:LaunchProgram,Bobu}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
-Filename: "{app}\Glancery.exe"; Parameters: "--quit"; RunOnceId: "Quit"
+Filename: "{app}\Bobu.exe"; Parameters: "--quit"; RunOnceId: "Quit"
 
 [Code]
 const
@@ -95,8 +95,8 @@ var
   Code: Integer;
 begin
   Result := '';
-  if FileExists(ExpandConstant('{app}\Glancery.exe')) then
-    Exec(ExpandConstant('{app}\Glancery.exe'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  if FileExists(ExpandConstant('{app}\Bobu.exe')) then
+    Exec(ExpandConstant('{app}\Bobu.exe'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
 { Another copy may have its own entry under this name. }
@@ -104,12 +104,12 @@ function StartsThisCopy: Boolean;
 var
   Command: String;
 begin
-  Result := RegQueryStringValue(HKCU, RunKey, 'Glancery', Command)
-    and (CompareText(Command, '"' + ExpandConstant('{app}\Glancery.exe') + '"') = 0);
+  Result := RegQueryStringValue(HKCU, RunKey, 'Bobu', Command)
+    and (CompareText(Command, '"' + ExpandConstant('{app}\Bobu.exe') + '"') = 0);
 end;
 
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 begin
   if (Step = usUninstall) and StartsThisCopy then
-    RegDeleteValue(HKCU, RunKey, 'Glancery');
+    RegDeleteValue(HKCU, RunKey, 'Bobu');
 end;

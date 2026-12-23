@@ -1,4 +1,4 @@
-//! Glancery desktop island (Windows only).
+//! Bobu desktop island (Windows only).
 //! Push the cursor against its screen edge, or press Ctrl+Alt+G, to open it; drag it anywhere.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -19,7 +19,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 const WINDOW: (f64, f64) = (PANEL.0 + 2.0 * MARGIN, PANEL.1 + 2.0 * MARGIN);
 /// Of the entry in the list of programs that start with Windows.
-const NAME: &str = "Glancery";
+const NAME: &str = "Bobu";
 const HIDE_ANIMATION: Duration = Duration::from_millis(600);
 /// The pill always shows quotas, so they are asked for now and then without being opened.
 const REFRESH_EVERY: Duration = Duration::from_secs(30 * 60);
@@ -255,7 +255,7 @@ fn main() {
                 payload: Mutex::new(Value::Null),
             });
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
-                .title("Glancery")
+                .title("Bobu")
                 .inner_size(WINDOW.0, WINDOW.1)
                 .transparent(true)
                 .decorations(false)
@@ -278,7 +278,7 @@ fn main() {
             let menu = Menu::with_items(app, &[&start, &language, &reset, &quit])?;
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().expect("bundled icon").clone())
-                .tooltip(concat!("Glancery ", env!("CARGO_PKG_VERSION")))
+                .tooltip(concat!("Bobu ", env!("CARGO_PKG_VERSION")))
                 .menu(&menu)
                 .on_menu_event(move |app, e| match e.id().as_ref() {
                     "start" => {
@@ -305,5 +305,5 @@ fn main() {
             Ok(())
         })
         .run(tauri::generate_context!())
-        .expect("failed to start Glancery");
+        .expect("failed to start Bobu");
 }

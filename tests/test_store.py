@@ -3,8 +3,8 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from glancery import __version__, store
-from glancery.paths import state_dir
+from bobu import __version__, store
+from bobu.paths import state_dir
 from support import LocalCase
 
 
@@ -12,7 +12,7 @@ class Version(LocalCase):
     def test_both_parts_have_the_same(self):
         for name in ("Cargo.toml", "Cargo.lock"):
             text = (Path(__file__).parents[1] / "desktop" / name).read_text(encoding="utf-8")
-            self.assertEqual(re.search(r'name = "glancery-desktop"\nversion = "(.+)"', text)[1], __version__)
+            self.assertEqual(re.search(r'name = "bobu-desktop"\nversion = "(.+)"', text)[1], __version__)
 
 
 class Storage(LocalCase):
@@ -47,7 +47,7 @@ class Storage(LocalCase):
 
     def test_dates_with_any_number_of_decimals(self):
         for text, fraction in (("", 0), (".5", 0.5), (".581", 0.581), (".5815141", 0.581514), (".581514100", 0.581514)):
-            with patch("glancery.store.datetime", wraps=datetime) as used:
+            with patch("bobu.store.datetime", wraps=datetime) as used:
                 self.assertAlmostEqual(store.seconds(f"2026-12-23T01:02:03{text}Z"), 1797987723 + fraction, places=5)
             # The only lengths that Python 3.10 knows.
             self.assertIn(len(used.fromisoformat.call_args[0][0]), (25, 32))

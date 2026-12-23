@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 
-from glancery import feed, live, proc, quota, store, transcript
+from bobu import feed, live, proc, quota, store, transcript
 from support import LocalCase
 
 NOW = 1_800_000_000
@@ -267,13 +267,13 @@ class AntigravitySessions(Cases):
         self.steps("new", (15, 3), (132, 2))
         reader = live.Antigravity()
         states = lambda: {r["id"][12:]: r["state"] for r in reader.rows(NOW)}
-        with patch("glancery.proc.any_named", return_value=True):
+        with patch("bobu.proc.any_named", return_value=True):
             for _ in range(2):
                 self.assertEqual(states(), {"asks": "waiting", "new": "running"})
-        with patch("glancery.proc.any_named", return_value=False):
+        with patch("bobu.proc.any_named", return_value=False):
             self.assertEqual(states(), {"new": "running"})
         self.steps_done("asks")
-        with patch("glancery.proc.any_named", return_value=True):
+        with patch("bobu.proc.any_named", return_value=True):
             self.assertEqual(states(), {"new": "running"})
             self.assertEqual(reader.asking, set())
 
@@ -318,7 +318,7 @@ class GrokSessions(Cases):
         return folder
 
     def rows(self, reader=None):
-        with patch("glancery.proc.process_started_at", lambda pid: NOW - 100 if pid == os.getpid() else None):
+        with patch("bobu.proc.process_started_at", lambda pid: NOW - 100 if pid == os.getpid() else None):
             return {r["id"][5:]: r for r in (reader or live.Grok()).rows(NOW) if r["state"] != "idle"}
 
     def test_states_and_times(self):
@@ -421,7 +421,7 @@ class Grok2Sessions(Cases):
         self.daemon("chat-inference/tool-call: nal.tool_call.%s %s" % (step, json.dumps({"harnessToolName": name, "toolCallId": call})))
 
     def row(self, now=NOW):
-        with patch("glancery.proc.process_started_at", lambda pid: NOW - 100):
+        with patch("bobu.proc.process_started_at", lambda pid: NOW - 100):
             return next(((r["state"], now - r["since"], len(r.get("subs", ()))) for r in self.reader.rows(now) if r["state"] != "idle"), None)
 
     def test_turns(self):
@@ -432,7 +432,7 @@ class Grok2Sessions(Cases):
             with self.subTest(age=age):
                 self.turn(age, outcome)
                 self.assertEqual(self.row(), expected)
-        with patch("glancery.proc.process_started_at", lambda pid: NOW - 100):
+        with patch("bobu.proc.process_started_at", lambda pid: NOW - 100):
             self.assertEqual(next(self.reader.rows(NOW))["title"], "Title a")
 
     def test_approvals_and_questions(self):
@@ -471,7 +471,7 @@ class Grok2Sessions(Cases):
         self.assertEqual(self.row(), ("running", 60, 2))
         self.daemon('task-tool: Subagent model resolved {"toolId":"y","modelId":"grok-4.7-build-fast"}')
         (self.host / "sessions/a/grok-session-model").write_text("grok-4.7\n", encoding="utf-8")
-        with patch("glancery.proc.process_started_at", lambda pid: NOW - 100):
+        with patch("bobu.proc.process_started_at", lambda pid: NOW - 100):
             found = next(self.reader.rows(NOW))
         self.assertEqual((found["model"], [sub.get("model") for sub in found["subs"]]), ("Grok 4.7", [None, "Grok 4.7 Build Fast"]))
         self.tool("Task", "success", call="x")
@@ -669,7 +669,7 @@ class Models(Cases):
         store.atomic_json(self.root / "runs/r.json", {"title": "Review", "by": "GPT", "pid": os.getpid(), "started": started + 1, "session": "x"})
         done = live.row("codex", "x", "", "running", NOW, model="GPT 6.3 Astra")
         reader.sources = [reader.runs, type("Fake", (), {"rows": lambda self, now: [dict(done)]})()]
-        with patch("glancery.proc.ancestors", return_value=[]):
+        with patch("bobu.proc.ancestors", return_value=[]):
             found, = reader.rows(started + 5)
         self.assertEqual((found["id"], found["model"], "session" in found), ("run:r", "GPT 6.3 Astra", False))
 
@@ -815,7 +815,7 @@ class Feed(Cases):
         store.atomic_json(self.root / "config.json", {"commands": {
             "claude": [sys.executable, str(script), str(seen)], "codex": None, "antigravity": None, "grok": None}})
         env = {**os.environ, "PYTHONPATH": str(Path(live.__file__).parents[1])}
-        process = subprocess.Popen([sys.executable, "-m", "glancery", "feed"], env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+        process = subprocess.Popen([sys.executable, "-m", "bobu", "feed"], env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
         process.stdin.write(b"refresh\n")
         process.stdin.flush()
         until = time.time() + 20
@@ -830,7 +830,7 @@ class Feed(Cases):
     def test_ends_with_its_parent(self):
         src = str(Path(feed.__file__).parents[1])
         child = subprocess.Popen([sys.executable, "-c", f"import sys; sys.path.insert(0, {src!r}); "
-                                  "from glancery.cli import main; main(['feed'])"],
+                                  "from bobu.cli import main; main(['feed'])"],
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         try:
             self.assertEqual(json.loads(child.stdout.readline()), {"agents": [], "rows": [], "quota": {}, "unreadable": {"state": [], "quota": []}})

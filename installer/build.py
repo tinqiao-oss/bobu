@@ -1,7 +1,7 @@
 """Build the Windows installer: python installer/build.py
 
 Needs Rust and Inno Setup 6. The Python that runs this script is the one that gets bundled, cut down
-to what Glancery uses, so users need no Python of their own.
+to what Bobu uses, so users need no Python of their own.
 """
 
 import argparse
@@ -15,7 +15,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 OUT = REPO / "build" / "installer"
-VERSION = re.search(r'^__version__ = "(.+)"', (REPO / "src/glancery/__init__.py").read_text(encoding="utf-8"), re.M)[1]
+VERSION = re.search(r'^__version__ = "(.+)"', (REPO / "src/bobu/__init__.py").read_text(encoding="utf-8"), re.M)[1]
 SKIP = {"test", "idlelib", "tkinter", "turtledemo", "ensurepip", "venv", "lib2to3", "pydoc_data", "site-packages", "__pycache__",
         "distutils", "msilib", "unittest", "curses", "dbm", "multiprocessing", "asyncio", "xmlrpc", "wsgiref"}
 BINARIES = ("_ctypes.pyd", "_sqlite3.pyd", "sqlite3.dll", "select.pyd", "_socket.pyd")
@@ -39,10 +39,10 @@ def runtime(folder):
                 archive.write(path, part.as_posix())
     # With this file Python ignores its environment variables and every other installation.
     (folder / f"python{digits}._pth").write_text(f"python{digits}.zip\n.\n", encoding="ascii")
-    shutil.copytree(REPO / "src/glancery", folder / "glancery", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(REPO / "src/bobu", folder / "bobu", ignore=shutil.ignore_patterns("__pycache__"))
     # Compile now and never check again, so that nothing is written there after the installation.
     subprocess.run([folder / "python.exe", "-c", "import compileall, py_compile, sys; sys.exit(not compileall.compile_dir("
-                    "'glancery', quiet=1, invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH))"], cwd=folder, check=True)
+                    "'bobu', quiet=1, invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH))"], cwd=folder, check=True)
 
 
 def compiler():
@@ -61,11 +61,11 @@ def main():
     shutil.rmtree(OUT, ignore_errors=True)
     if not args.exe:
         subprocess.run(["cargo", "build", "--release", "--locked"], cwd=REPO / "desktop", check=True)
-        args.exe = Path(os.environ.get("CARGO_TARGET_DIR", REPO / "desktop/target")) / "release/glancery-desktop.exe"
+        args.exe = Path(os.environ.get("CARGO_TARGET_DIR", REPO / "desktop/target")) / "release/bobu-desktop.exe"
     runtime(OUT / "files/runtime")
-    shutil.copy2(args.exe, OUT / "files/Glancery.exe")
+    shutil.copy2(args.exe, OUT / "files/Bobu.exe")
     shutil.copy2(REPO / "LICENSE", OUT / "files/LICENSE.txt")
-    subprocess.run([iscc, "/Qp", f"/DVersion={VERSION}", f"/DOut={OUT}", str(REPO / "installer/glancery.iss")], check=True)
+    subprocess.run([iscc, "/Qp", f"/DVersion={VERSION}", f"/DOut={OUT}", str(REPO / "installer/bobu.iss")], check=True)
     print(next(OUT.glob("*.exe")))
 
 

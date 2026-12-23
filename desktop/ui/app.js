@@ -68,7 +68,7 @@ const TEXT = {
     old: (hours) => (hours < 36 ? `${hours} 小时前` : `${Math.round(hours / 24)} 天前`),
     left: '本周额度还剩', resets: '离重置', running: '进行中', idle: '空闲', task: '任务',
     tasks: (n) => `${n} 个任务正在运行`, none: '当前没有任务', more: (n) => `还有 ${n} 个`,
-    noData: '没有数据', offline: '没连上 glancery', noAgents: '没有找到支持的智能体',
+    noData: '没有数据', offline: '没连上 bobu', noAgents: '没有找到支持的智能体',
     state: '状态', quota: '额度', and: '和', comma: '、', unreadable: (what) => `读不到 ${what}，格式可能变了`,
   },
   en: {
@@ -77,7 +77,7 @@ const TEXT = {
     old: (hours) => (hours < 36 ? `${hours} h ago` : `${Math.round(hours / 24)} d ago`),
     left: 'Left this week', resets: 'Resets in', running: 'Running', idle: 'Idle', task: 'Task',
     tasks: (n) => (n === 1 ? '1 task running' : `${n} tasks running`), none: 'Nothing running', more: (n) => `${n} more`,
-    noData: 'No data', offline: 'Not connected to glancery', noAgents: 'No agent found',
+    noData: 'No data', offline: 'Not connected to bobu', noAgents: 'No agent found',
     state: 'status', quota: 'quota', and: '/', comma: ', ', unreadable: (what) => `Can’t read ${what} (new format?)`,
   },
 };

@@ -1,4 +1,4 @@
-//! Runs `glancery feed` in the background and keeps its latest line.
+//! Runs `bobu feed` in the background and keeps its latest line.
 use serde_json::Value;
 use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::os::windows::process::CommandExt;
@@ -17,16 +17,16 @@ pub struct Feed {
     input: Arc<Mutex<Option<ChildStdin>>>,
 }
 
-/// The installer puts a Python runtime next to the program; otherwise `glancery` has to be on PATH.
+/// The installer puts a Python runtime next to the program; otherwise `bobu` has to be on PATH.
 fn standard() -> Vec<String> {
     let bundled = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("runtime").join("python.exe")));
     match bundled.filter(|p| p.is_file()).and_then(|p| p.into_os_string().into_string().ok()) {
-        Some(python) => vec![python, "-m".into(), "glancery".into(), "feed".into()],
-        None => vec!["glancery".into(), "feed".into()],
+        Some(python) => vec![python, "-m".into(), "bobu".into(), "feed".into()],
+        None => vec!["bobu".into(), "feed".into()],
     }
 }
 
-/// `{"feed": ["C:/path/python.exe", "-m", "glancery", "feed"]}` overrides the command.
+/// `{"feed": ["C:/path/python.exe", "-m", "bobu", "feed"]}` overrides the command.
 fn command(config: &Option<PathBuf>) -> Option<Vec<String>> {
     let default = || Some(standard());
     let Some(path) = config else { return default() };
@@ -119,7 +119,7 @@ mod tests {
 
     #[test]
     fn missing_config_uses_the_default() {
-        let default = Some(vec!["glancery".into(), "feed".into()]);
+        let default = Some(vec!["bobu".into(), "feed".into()]);
         assert_eq!(command(&None), default);
         assert_eq!(command(&Some("target/missing-feed-config.json".into())), default);
     }

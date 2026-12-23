@@ -250,7 +250,7 @@ def rpc(process):
                 return response["result"]
         raise ValueError("Incomplete reply")
 
-    send("initialize", 1, clientInfo={"name": "glancery", "version": __version__})
+    send("initialize", 1, clientInfo={"name": "bobu", "version": __version__})
     send("initialized")
     return understand(parse_codex, send("account/rateLimits/read", 2))
 
