@@ -70,6 +70,21 @@ pub fn starts_with_windows(name: &str) -> bool {
     found == ERROR_SUCCESS && command_line().is_some_and(|c| c.eq_ignore_ascii_case(&String::from_utf16_lossy(&value[..end])))
 }
 
+/// Whether the taskbar is light. It has a setting of its own, apart from that of the programs.
+pub fn light_taskbar() -> bool {
+    let (mut value, mut size) = (0u32, 4);
+    unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize").as_ptr(),
+                     wide("SystemUsesLightTheme").as_ptr(), RRF_RT_REG_DWORD, null_mut(), (&raw mut value).cast(), &mut size) == ERROR_SUCCESS
+            && value != 0
+    }
+}
+
+/// How many pixels wide the icons next to the clock are.
+pub fn tray_icon_size() -> i32 {
+    unsafe { GetSystemMetrics(SM_CXSMICON) }
+}
+
 pub fn start_with_windows(name: &str, on: bool) -> bool {
     unsafe {
         if !on {

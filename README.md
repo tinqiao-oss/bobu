@@ -1,3 +1,5 @@
+<picture><source media="(prefers-color-scheme: dark)" srcset="icon/white.svg"><img src="icon/black.svg" width="96" alt=""></picture>
+
 # Bobu
 
 English · [中文](README.zh-CN.md)

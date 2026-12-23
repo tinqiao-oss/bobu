@@ -18,9 +18,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, Wry};
+use tauri::{include_image, AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, Wry};
 
 const WINDOW: (f64, f64) = (PANEL.0 + 2.0 * MARGIN, PANEL.1 + 2.0 * MARGIN);
 /// Of the entry in the list of programs that start with Windows.
@@ -30,6 +31,8 @@ const ERRORS: &str = "errors.txt";
 const HIDE_ANIMATION: Duration = Duration::from_millis(600);
 /// The pill always shows quotas, so they are asked for now and then without being opened.
 const REFRESH_EVERY: Duration = Duration::from_secs(30 * 60);
+/// How often to look whether the taskbar went from dark to light.
+const LOOK_EVERY: Duration = Duration::from_secs(5);
 /// How often to ask again for a shortcut that another program has.
 const SHORTCUT_EVERY: Duration = Duration::from_secs(10);
 
@@ -109,6 +112,17 @@ fn load_place(app: &AppHandle) -> Option<(Place, (i32, i32))> {
 fn save_place(app: &AppHandle, isl: &Island) {
     let on = isl.screen.middle();
     save(app, "place.json", &json!({"edge": isl.place.edge.name(), "x": isl.place.x, "y": isl.place.y, "screen": on}));
+}
+
+/// The icon for the tray, white on a dark taskbar and black on a light one.
+fn tray_icon(light: bool) -> Image<'static> {
+    let [white, black] = match win::tray_icon_size() {
+        ..=16 => [include_image!("icons/tray-white-16.png"), include_image!("icons/tray-black-16.png")],
+        17..=20 => [include_image!("icons/tray-white-20.png"), include_image!("icons/tray-black-20.png")],
+        21..=24 => [include_image!("icons/tray-white-24.png"), include_image!("icons/tray-black-24.png")],
+        _ => [include_image!("icons/tray-white-32.png"), include_image!("icons/tray-black-32.png")],
+    };
+    if light { black } else { white }
 }
 
 /// The menu of the tray icon and of the open panel. Every change builds it anew.
@@ -248,6 +262,7 @@ fn run_loop(app: AppHandle, hwnd: win::Handle, toggle: win::Handle) {
     let mut isl = Island::new(place, win::screen_at(on.0, on.1, settings.size()), Instant::now());
     let mut home = on;
     let mut refreshed = Instant::now();
+    let (mut looked, mut light_taskbar) = (Instant::now(), win::light_taskbar());
     let mut hide_at: Option<Instant> = None;
     let mut sent = Value::Null;
     let mut shown_at = ((f64::NAN, f64::NAN), 0.0);
@@ -293,6 +308,15 @@ fn run_loop(app: AppHandle, hwnd: win::Handle, toggle: win::Handle) {
             let screen = win::screen_at(home.0, home.1, size);
             if screen != isl.screen {
                 isl.move_to(isl.place, screen);
+            }
+        }
+        if now - looked >= LOOK_EVERY {
+            looked = now;
+            let light = win::light_taskbar();
+            if std::mem::replace(&mut light_taskbar, light) != light {
+                if let Some(Err(e)) = app.tray_by_id("main").map(|tray| tray.set_icon(Some(tray_icon(light)))) {
+                    log::note(&format!("could not change the tray icon: {e}"));
+                }
             }
         }
         if now - refreshed >= REFRESH_EVERY {
@@ -393,7 +417,7 @@ fn main() {
             win::prepare(hwnd.0);
 
             TrayIconBuilder::with_id("main")
-                .icon(app.default_window_icon().expect("bundled icon").clone())
+                .icon(tray_icon(win::light_taskbar()))
                 .tooltip(concat!("Bobu ", env!("CARGO_PKG_VERSION")))
                 .menu(&menu(app.handle())?)
                 .on_menu_event(|app, e| chosen(app, e.id().as_ref()))
