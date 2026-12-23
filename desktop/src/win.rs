@@ -215,6 +215,9 @@ pub fn hide(hwnd: HWND) {
 /// Screen pixels behind the window at half size: u32 width, u32 height, RGBA.
 pub fn backdrop(hwnd: HWND) -> Option<Vec<u8>> {
     unsafe {
+        if IsWindowVisible(hwnd) == 0 {
+            return None;
+        }
         // Without the exclusion we would film ourselves.
         let mut affinity = 0;
         if GetWindowDisplayAffinity(hwnd, &mut affinity) == 0 || affinity != WDA_EXCLUDEFROMCAPTURE {

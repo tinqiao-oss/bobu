@@ -38,14 +38,14 @@ glancery status
 
 `agents` lists those that were ever used on this computer.
 
-A state is `running`, `waiting`, `done` or `stopped`, or for [reported runs](#report-your-own-runs) `running`, `failed` or `lost`. Finished and failed ones are listed for ten minutes.
+A state is `running`, `waiting`, `done` or `stopped`, or for [reported runs](#report-your-own-runs) `running`, `failed` or `lost`. Finished and failed ones are listed for ten minutes, an unanswered question in Antigravity for up to a day.
 
 A row with running subagents lists them as `subs`, each with a `source` and a `title`. Both a row and a subagent carry a `model` when it is known: the one of the last answer or the one chosen for the session. A reported run is listed there too, under the session that started it, which is found through its parent processes. Antigravity and Codex serve several conversations from one process, so there it goes to the one that was active last. Finished subagents disappear.
 
 ## Where the state comes from
 
 - Claude Code: busy, waiting for you and idle, from `~/.claude/sessions/*.json`.
-- Codex: turn starts and ends and the weekly limit, from session files. They do not record approval prompts, so a waiting turn still shows as running.
+- Codex: turn starts and ends and the weekly limit, from session files. Its index of sessions tells which older ones were resumed. They do not record approval prompts, so a waiting turn still shows as running.
 - Antigravity: last activity and whether something still runs, from its conversation index, and the status of the last steps, from the conversation's own database. A conversation that ended without a complete reply, for example because it was cancelled or failed, shows as stopped.
 - Grok: the open sessions, from `~/.grok/active_sessions.json`. Grok 1 writes each turn, approval and question to the session's `events.jsonl`. For Grok 2, turns come from `~/.grok/logs/unified.jsonl`, and approvals and questions from the log of its background service. An MCP tool that waits for approval there still shows as running. Runs with `-p` are left out.
 

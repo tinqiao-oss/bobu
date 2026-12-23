@@ -117,7 +117,7 @@ fn state(app: AppHandle) -> Value {
 /// The page tells how long the pill has to be for what it shows.
 #[tauri::command]
 fn fit(app: AppHandle, length: u32) {
-    app.state::<Shared>().pill_length.store(length.clamp(44, 300), Relaxed);
+    app.state::<Shared>().pill_length.store(length, Relaxed);
 }
 
 /// Half-size RGBA pixels of what is behind the window, after an 8-byte size header.
@@ -143,6 +143,7 @@ fn run_loop(app: AppHandle, hwnd: win::Handle, toggle: win::Handle) {
     let mut hide_at: Option<Instant> = None;
     let mut sent = Value::Null;
     let mut shown_at = (f64::NAN, f64::NAN);
+    let mut through = true;
     let quit = win::quit_event();
 
     loop {
@@ -207,12 +208,16 @@ fn run_loop(app: AppHandle, hwnd: win::Handle, toggle: win::Handle) {
                     hide_at = None;
                     win::show(hwnd, isl.center, WINDOW, isl.screen.scale);
                 }
-                // Clicks pass through unless the panel is open.
-                win::click_through(hwnd, isl.view != View::Open);
             }
             *shared.payload.lock().unwrap() = next.clone();
             let _ = app.emit("view", &next);
             sent = next;
+        }
+        // Clicks pass through everywhere but on the open panel.
+        let wanted = !isl.takes((x as f64, y as f64));
+        if wanted != through {
+            through = wanted;
+            win::click_through(hwnd, through);
         }
         if hide_at.is_some_and(|t| now >= t) {
             hide_at = None;

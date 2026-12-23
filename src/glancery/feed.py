@@ -11,7 +11,7 @@ import threading
 import time
 
 from .live import Live
-from .quota import PROVIDERS, read_quotas, refresh_quota, unreadable_since
+from .quota import PROVIDERS, read_quotas, refresh_quota, stop_all, unreadable_since
 
 FRESH = 600
 
@@ -51,9 +51,11 @@ def feed(interval=1.0, config=None):
         for line in sys.stdin:
             if line.strip() == "refresh":
                 asked.set()
+        stop_all()
         os._exit(0)
 
-    threading.Thread(target=listen, daemon=True).start()
+    listener = threading.Thread(target=listen, daemon=True)
+    listener.start()
     live, last = Live(), None
     while True:
         now = time.time()
@@ -63,5 +65,10 @@ def feed(interval=1.0, config=None):
             refresh(quotas, now, config=config)
         if state != last:
             last = state
-            print(json.dumps(state), flush=True)
+            try:
+                print(json.dumps(state), flush=True)
+            except OSError:
+                # The parent is gone. The listener ends the quota commands and then this program.
+                listener.join(10)
+                os._exit(0)
         time.sleep(interval)

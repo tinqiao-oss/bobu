@@ -90,6 +90,16 @@ def _table():
         api.CloseHandle(handle)
 
 
+def any_named(starts):
+    """Whether a program whose name starts like this is running. True if that cannot be told."""
+    import subprocess
+
+    try:
+        return any(name.lower().startswith(starts) for _, name in _table().values())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return True
+
+
 def ancestors(pid):
     """(pid, program name) of the processes that led to this one, nearest first."""
     import subprocess

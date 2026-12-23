@@ -38,7 +38,8 @@ fn command(config: &Option<PathBuf>) -> Option<Vec<String>> {
             return None;
         }
     };
-    let config: Value = match serde_json::from_slice(&bytes) {
+    // Windows PowerShell 5.1 starts its UTF-8 files with a byte order mark.
+    let config: Value = match serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes)) {
         Ok(value) => value,
         Err(e) => {
             eprintln!("invalid JSON in {}: {e}", path.display());
@@ -137,6 +138,8 @@ mod tests {
         }
         fs::write(&path, r#"{"feed":["tool","feed","--config","settings.json"]}"#).unwrap();
         assert_eq!(command(&config).unwrap(), ["tool", "feed", "--config", "settings.json"]);
+        fs::write(&path, "\u{feff}{\"feed\":[\"tool\"]}").unwrap();
+        assert_eq!(command(&config).unwrap(), ["tool"]);
         fs::remove_file(path).unwrap();
         fs::remove_dir(dir).unwrap();
     }

@@ -31,6 +31,7 @@ from .store import clean, open_shared, read_json, seconds
 
 DONE_FOR = 600
 SILENT = 1800
+ASKED_FOR = 86400
 SUBAGENT_QUIET = 60
 ODD_FOR = 60
 TAIL = 1024 * 1024
@@ -176,7 +177,7 @@ class Rollout:
         self.path = path
         self.offset = None
         self.meta = {}
-        self.turn = self.started = self.active = self.week = self.model = None
+        self.turn = self.started = self.ended = self.active = self.week = self.model = None
         self.grown = self.failed = self.searched = False
 
     def update(self):
@@ -249,6 +250,8 @@ class Rollout:
             self.turn, self.active = kind, stamp
             if kind == "task_started":
                 self.started = stamp
+            else:
+                self.ended = stamp
         elif kind == "token_count" and isinstance(payload.get("rate_limits"), dict):
             try:
                 found = codex_week(payload["rate_limits"])
@@ -270,13 +273,31 @@ class Codex:
     def present(self):
         return (self.root / "sessions").is_dir()
 
+    def resumed(self, now):
+        """Files that Codex's own index says were used lately. A resumed session keeps its old file."""
+        index = max(self.root.glob("state_*.sqlite"), key=lambda path: (len(path.name), path.name), default=None)
+        # Without this file Codex is not running, and reading the index would create it.
+        if not index or not index.with_name(index.name + "-wal").is_file():
+            return set()
+        try:
+            database = sqlite3.connect(index.as_uri() + "?mode=ro", uri=True, timeout=0.2)
+            try:
+                found = database.execute("SELECT rollout_path FROM threads WHERE updated_at > ?", (now - 86400,)).fetchall()
+            finally:
+                database.close()
+            paths = {Path(path) for path, in found if isinstance(path, str)}
+            return {path for path in paths if self.root / "sessions" in path.parents and path.is_file()}
+        except (sqlite3.Error, OSError, ValueError):
+            return set()
+
     def scan(self, now):
-        """Two days of files every time, two weeks now and then for resumed sessions."""
-        days = 2
+        """Two days of files every time, two weeks and older resumed sessions now and then."""
+        days, paths = 2, set()
         if now - self.full_scan > 30:
             self.full_scan, days = now, 14
             self.files = {p: f for p, f in self.files.items() if f.active and now - f.active < 14 * 86400}
-        paths = {p for p, f in self.files.items() if f.active and now - f.active < SILENT}
+            paths = self.resumed(now)
+        paths |= {p for p, f in self.files.items() if f.active and now - f.active < SILENT}
         for back in range(-1, days):
             day = date.fromtimestamp(now) - timedelta(days=back)
             paths.update(self.root.glob(f"sessions/{day:%Y/%m/%d}/rollout-*.jsonl"))
@@ -315,8 +336,8 @@ class Codex:
                 continue
             if item.turn == "task_started" and now - item.active < SILENT:
                 state, since = "running", item.started
-            elif item.turn == "task_complete" and source != "exec" and now - item.active < DONE_FOR:
-                state, since = "done", item.active
+            elif item.turn == "task_complete" and source != "exec" and now - item.ended < DONE_FOR:
+                state, since = "done", item.ended
             else:
                 continue
             title = transcript.codex_title(self.root, session)
@@ -365,6 +386,7 @@ class Antigravity:
 
     def __init__(self):
         self.models = {}
+        self.asking = None
 
     def model(self, path):
         """The model of the last answer. Generations are protobuf: field 1 holds the request, and its field 19 the model."""
@@ -374,9 +396,9 @@ class Antigravity:
             try:
                 last = database.execute("SELECT max(idx) FROM gen_metadata").fetchone()[0]
                 if last is not None and last != old[0]:
-                    # Some hold the whole conversation, so take the smallest of the last few.
-                    data = database.execute("SELECT data FROM (SELECT data FROM gen_metadata ORDER BY idx DESC LIMIT 3) "
-                                            "ORDER BY length(data) LIMIT 1").fetchone()[0]
+                    # Some hold the whole conversation, so take the newest that is not huge.
+                    data = database.execute("SELECT data FROM (SELECT idx, data FROM gen_metadata ORDER BY idx DESC LIMIT 3) "
+                                            "ORDER BY length(data) > 1000000, idx DESC LIMIT 1").fetchone()[0]
                     name = transcript.model_name(field(field(data, 1), 19).decode("utf-8", "replace"), effort=True)
                     old = self.models[path] = last, name or old[1]
             finally:
@@ -407,6 +429,10 @@ class Antigravity:
         # Anything but a complete reply at the end means cancelled, failed or unknown.
         return "done" if steps and steps[0] == (self.REPLY, self.DONE) else "stopped"
 
+    def quiet(self, path):
+        """How long a subagent may write nothing and still count as running: hardly at all after a complete reply."""
+        return 5 if path.is_file() and self.state(path, False) == "done" else SUBAGENT_QUIET
+
     @staticmethod
     def indexes():
         paths = (Path.home() / ".gemini" / name / "conversation_summaries.db" for name in ("antigravity", "antigravity-cli"))
@@ -422,8 +448,10 @@ class Antigravity:
 
     def rows(self, now):
         self.odd = False
-        found, subs = {}, {}
-        since = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(now - SILENT))
+        found, subs, asking, complete = {}, {}, set(), True
+        # A question may be old. Look back once at the start, and from then on only while one is open.
+        far = self.asking is None or bool(self.asking)
+        since = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(now - (ASKED_FOR if far else SILENT)))
         for path in self.indexes():
             try:
                 database = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.2)
@@ -433,6 +461,7 @@ class Antigravity:
                     database.close()
             except sqlite3.Error as error:
                 self.missing(error)
+                complete = False
                 continue
             for session, title, cwd, source, modified, asked, busy, parent, agent in items:
                 # Go writes nanoseconds, which datetime rejects before Python 3.11.
@@ -440,9 +469,9 @@ class Antigravity:
                 if not modified:
                     self.odd = True
                 if parent:
-                    if modified and (busy or now - modified < SUBAGENT_QUIET):
-                        subs.setdefault(parent, {})[session] = (clean(title) or clean(agent) or "",
-                                                                self.model(path.parent / "conversations" / f"{session}.db"))
+                    log = path.parent / "conversations" / f"{session}.db"
+                    if modified and now - modified < SILENT and (busy or now - modified < self.quiet(log)):
+                        subs.setdefault(parent, {})[session] = clean(title) or clean(agent) or "", self.model(log)
                     continue
                 if clean(session) and modified and (session not in found or modified > found[session][0]):
                     headless = "CLI" in str(source) or (session in found and found[session][3])
@@ -451,12 +480,21 @@ class Antigravity:
             if not busy and headless:
                 continue
             path = folder / "conversations" / f"{session}.db"
+            if now - modified >= SILENT and self.asking is not None and session not in self.asking:
+                continue
             state = self.state(path, busy)
-            if state in ("done", "stopped") and now - modified >= DONE_FOR:
+            if state == "waiting":
+                asking.add(session)
+            if now - modified >= (SILENT if state == "running" else DONE_FOR) and state != "waiting":
+                continue
+            # Closed with the question still open: nobody waits any more.
+            if state == "waiting" and now - modified >= SILENT and not proc.any_named(("antigravity", "agy")):
                 continue
             since = asked if state == "running" and asked and asked > now - 86400 * 7 else modified
             yield row("antigravity", session, title, state, since,
                       in_order(subs.get(session, {}).values()), self.model(path))
+        if complete:
+            self.asking = asking
 
 
 class Log:
@@ -715,39 +753,48 @@ class Runs:
     def __init__(self):
         self.files = Folder(state_dir(), "runs/*.json")
         self.sessions = set()
-        self.alive = set()
-        self.lost = {}
-        self.callers = {}
+        self.known = {}
 
     def rows(self, now):
         runs = self.files.read()
-        self.sessions = set()
+        self.sessions, before, self.known = set(), self.known, {}
         for name, data in runs.items():
             started, ended = data.get("started"), data.get("ended")
             if not number(started):
                 continue
+            # The same file may be used for one run after the other.
+            run = before.get(name)
+            if not run or run["is"] != (data.get("pid"), started):
+                run = {"is": (data.get("pid"), started), "alive": False, "lost": None, "callers": None}
+            self.known[name] = run
             if number(ended):
                 self.hide(data, now - ended < DONE_FOR)
                 if data.get("ok") is not False:
                     continue
                 state, since = "failed", ended
-            elif name not in self.lost and self.running(data.get("pid"), started):
-                self.alive.add(name)
+            elif run["lost"] is None and self.running(data.get("pid"), started):
+                run["alive"] = True
                 state, since = "running", started
-                if name not in self.callers:
-                    self.callers[name] = proc.ancestors(data["pid"])
+                if run["callers"] is None:
+                    run["callers"] = proc.ancestors(data["pid"])
             else:
                 # When it was cut off is only known if we saw it alive before.
-                state, since = "lost", self.lost.setdefault(name, now if name in self.alive else started)
+                if run["lost"] is None:
+                    run["lost"] = now if run["alive"] else started
+                state, since = "lost", run["lost"]
             if state != "failed":
                 self.hide(data, state == "running" or now - since < SILENT)
             if state == "running" or now - since < DONE_FOR:
                 yield {**row("run", name, clean(data.get("title")) or "", state, since, model=transcript.model_name(data.get("model"))),
-                       "by": clean(data.get("by")) or "", "session": data.get("session")}
+                       "by": clean(data.get("by")) or "", "session": self.session(data)}
+
+    @staticmethod
+    def session(data):
+        return data["session"] if isinstance(data.get("session"), str) else None
 
     def hide(self, data, wanted):
         # Later on, somebody may have resumed that session by hand.
-        if wanted and isinstance(data.get("session"), str):
+        if wanted and self.session(data):
             self.sessions.add(data["session"])
 
     @staticmethod
@@ -774,7 +821,7 @@ class Live:
     def caller(self, run, rows):
         """The row of the agent session that started this run, if one did."""
         pids = {**self.claude.pids, **self.grok.pids}
-        for pid, name in self.runs.callers.get(run["id"][4:], ()):
+        for pid, name in self.runs.known.get(run["id"][4:], {}).get("callers") or ():
             if pid in pids:
                 return next((r for r in rows if r["id"] == pids[pid]), None)
             source = "codex" if name.startswith("codex") else "antigravity" if name.startswith(("agy", "antigravity")) else None
@@ -816,7 +863,7 @@ class Live:
             # The session that does the work knows its model.
             if model := models.get(r.pop("session", None)):
                 r.setdefault("model", model)
-        rows = [r for r in rows if r["id"].partition(":")[2] not in self.runs.sessions]
+        rows = [r for r in rows if r["source"] == "run" or r["id"].partition(":")[2] not in self.runs.sessions]
         rows = self.nest(rows)
         order = ("waiting", "failed", "lost", "done", "stopped", "running")
         return sorted(rows, key=lambda r: (order.index(r["state"]), -r["since"], r["id"]))

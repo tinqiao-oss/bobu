@@ -153,6 +153,37 @@ class CodexSessions(Cases):
         self.append("a", (10, "task_complete"))
         self.assertEqual(self.rows(reader), {"a": ("done", 10)})
 
+    def test_later_records_do_not_finish_it_again(self):
+        path = self.home / time.strftime(".codex/sessions/%Y/%m/%d/rollout-1.jsonl", time.localtime(NOW))
+        lines = [{"type": "session_meta", "payload": {"id": "x", "source": "vscode"}},
+                 *({"timestamp": iso(NOW - age), "type": "event_msg", "payload": {"type": kind}}
+                   for age, kind in ((5000, "task_started"), (4000, "task_complete"), (5, "thread_name_updated")))]
+        path.parent.mkdir(parents=True)
+        path.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+        self.assertEqual(list(live.Codex().rows(NOW)), [])
+
+    def test_a_session_resumed_weeks_later(self):
+        root = self.home / ".codex"
+        path = root / "sessions/2026/01/02/rollout-1.jsonl"
+        path.parent.mkdir(parents=True)
+        lines = [{"type": "session_meta", "payload": {"id": "x", "source": "vscode"}},
+                 {"timestamp": iso(NOW - 5), "type": "event_msg", "payload": {"type": "task_started"}}]
+        path.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+        self.assertEqual(list(live.Codex().rows(NOW)), [])
+        database = sqlite3.connect(root / "state_5.sqlite")
+        self.addCleanup(database.close)
+        database.execute("PRAGMA journal_mode = WAL")
+        database.execute("CREATE TABLE threads (rollout_path, updated_at)")
+        # Only its own session files are read, whatever the index says.
+        database.executemany("INSERT INTO threads VALUES (?, ?)", [(str(path), NOW - 5), (str(self.home / "other.jsonl"), NOW), (None, NOW)])
+        database.commit()
+        self.assertEqual([r["state"] for r in live.Codex().rows(NOW)], ["running"])
+        # Nothing is left behind in the folder once Codex has closed it.
+        database.close()
+        before = sorted(root.iterdir())
+        live.Codex().resumed(NOW)
+        self.assertEqual(sorted(root.iterdir()), before)
+
     def test_turn_that_began_before_the_tail(self):
         self.write("a", (9000, "task_complete"), (4000, "task_started"))
         with open(self.path("a"), "a", encoding="utf-8") as stream:
@@ -226,6 +257,38 @@ class AntigravitySessions(Cases):
         rows = {r["id"][12:]: (r["title"], r["state"], NOW - r["since"]) for r in found}
         self.assertEqual(rows, {"run": ("Title", "running", 80), "long": ("Audit", "running", 800),
                                 "quiet": ("Antigravity · site", "stopped", 90)})
+
+
+    def test_a_question_stays_until_it_is_answered(self):
+        self.add("antigravity", ("asks", "Old question", "", 4000, 4100), ("works", "Silent", "", 4000, 4100, "", 1),
+                 ("new", "", "", 5, 9, "", 1))
+        self.steps("asks", (15, 3), (132, 9))
+        self.steps("works", (15, 3), (132, 2))
+        self.steps("new", (15, 3), (132, 2))
+        reader = live.Antigravity()
+        states = lambda: {r["id"][12:]: r["state"] for r in reader.rows(NOW)}
+        with patch("glancery.proc.any_named", return_value=True):
+            for _ in range(2):
+                self.assertEqual(states(), {"asks": "waiting", "new": "running"})
+        with patch("glancery.proc.any_named", return_value=False):
+            self.assertEqual(states(), {"new": "running"})
+        self.steps_done("asks")
+        with patch("glancery.proc.any_named", return_value=True):
+            self.assertEqual(states(), {"new": "running"})
+            self.assertEqual(reader.asking, set())
+
+    def steps_done(self, sid):
+        database = sqlite3.connect(next(self.home.glob(f".gemini/*/conversations/{sid}.db")))
+        database.execute("UPDATE steps SET status = 3")
+        database.commit()
+        database.close()
+
+    def test_a_finished_subagent_does_not_keep_its_parent_running(self):
+        self.add("antigravity", ("run", "Title", "", 9, 80), ("child", "", "", 20, 80, "run"), ("between", "", "", 20, 80, "run"))
+        self.steps("run", (15, 3))
+        self.steps("child", (132, 3), (15, 3))
+        self.steps("between", (15, 3), (132, 3))
+        self.assertEqual([len(r["subs"]) for r in live.Antigravity().rows(NOW)], [1])
 
 
 class GrokSessions(Cases):
@@ -466,6 +529,30 @@ class ReportedRuns(Cases):
         self.assertEqual({r["id"] for r in reader.rows()}, {"run:a", "codex:s2"})
 
 
+    def report(self, name, **data):
+        store.atomic_json(self.root / f"runs/{name}.json", {"title": "Job", "pid": os.getpid(), "started": time.time(), **data})
+
+    def test_a_file_can_be_used_again(self):
+        reader = live.Live()
+        states = lambda: [r["state"] for r in reader.rows()]
+        self.report("job")
+        self.assertEqual(states(), ["running"])
+        self.report("job", pid=2**31 - 5)
+        self.assertEqual(states(), ["lost"])
+        self.report("job")
+        self.assertEqual(states(), ["running"])
+        (self.root / "runs/job.json").unlink()
+        self.assertEqual((states(), reader.runs.known), ([], {}))
+
+    def test_odd_files_do_not_stop_the_others(self):
+        self.report("same", session="same")
+        self.report("list", session=["x"])
+        self.report("mark")
+        path = self.root / "runs/mark.json"
+        path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
+        self.assertEqual({r["id"] for r in live.Live().rows()}, {"run:same", "run:list", "run:mark"})
+
+
 class Subagents(Cases):
     def test_claude_lists_the_unfinished_ones(self):
         folder = self.home / ".claude/projects/site"
@@ -483,7 +570,7 @@ class Subagents(Cases):
     def nested(self, callers, *rows):
         reader = live.Live()
         run = {**live.row("run", "x", "Review", "running", NOW - 5), "by": "Review · GPT"}
-        reader.runs.callers["x"], reader.claude.pids = callers, {7: "claude:a"}
+        reader.runs.known["x"], reader.claude.pids = {"callers": callers}, {7: "claude:a"}
         reader.sources = [type("Fake", (), {"rows": lambda self, now: [run, *rows]})()]
         return {r["id"]: (r["state"], len(r.get("subs", ()))) for r in reader.rows(NOW)}
 
@@ -549,6 +636,9 @@ class Models(Cases):
             size = len(data)
             return bytes([number << 3 & 127 | 130, number >> 4]) + bytes([size & 127 | 128, size >> 7]) + data
 
+        def varint(value):
+            return bytes([value & 127 | 128]) + varint(value >> 7) if value > 127 else bytes([value])
+
         path = self.home / "a.db"
         database = sqlite3.connect(path)
         database.execute("CREATE TABLE gen_metadata (idx, data)")
@@ -560,6 +650,13 @@ class Models(Cases):
             database.execute("INSERT INTO gen_metadata VALUES (?, ?)", (idx, data))
             database.commit()
             self.assertEqual(reader.model(path), ("Gemini 4 Neon", "Opus 5.5")[idx])
+        # The newest one counts, unless it is huge.
+        for idx, name, size in ((2, "gemini-4-neon", 400), (3, "claude-opus-5-5-high", 2_000_000)):
+            pad = part(3, b"x" * 300) * (size // 300)
+            data = b"\x0a" + varint(len(pad + part(19, name.encode()))) + pad + part(19, name.encode())
+            database.execute("INSERT INTO gen_metadata VALUES (?, ?)", (idx, data))
+            database.commit()
+            self.assertEqual(reader.model(path), "Gemini 4 Neon")
         for broken in (b"\x0a\xff", b"text", None):
             database.execute("INSERT INTO gen_metadata VALUES (9, ?)", (broken,))
             database.commit()
@@ -711,6 +808,24 @@ class Feed(Cases):
             feed.refresh({"claude": ({"claude": 1}, NOW - 10), "codex": ({"codex": 1}, NOW - 601), "antigravity": ({}, NOW)}, NOW)
             time.sleep(.1)
         self.assertEqual({c.args[0] for c in call.call_args_list}, {"codex", "antigravity", "grok"})
+
+    def test_ends_the_quota_commands_too(self):
+        script, seen = self.home / "slow.py", self.home / "pid"
+        script.write_text("import os, sys, time\nopen(sys.argv[1], 'w').write(str(os.getpid()))\ntime.sleep(60)", encoding="utf-8")
+        store.atomic_json(self.root / "config.json", {"commands": {
+            "claude": [sys.executable, str(script), str(seen)], "codex": None, "antigravity": None, "grok": None}})
+        env = {**os.environ, "PYTHONPATH": str(Path(live.__file__).parents[1])}
+        process = subprocess.Popen([sys.executable, "-m", "glancery", "feed"], env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+        process.stdin.write(b"refresh\n")
+        process.stdin.flush()
+        until = time.time() + 20
+        while time.time() < until and not (seen.is_file() and seen.read_text()):
+            time.sleep(0.1)
+        pid = int(seen.read_text())
+        self.assertIsNotNone(proc.process_started_at(pid))
+        process.stdin.close()
+        self.assertEqual(process.wait(timeout=20), 0)
+        self.assertIsNone(proc.process_started_at(pid))
 
     def test_ends_with_its_parent(self):
         src = str(Path(feed.__file__).parents[1])

@@ -70,35 +70,56 @@ void main() {
   color = vec4(min(c, 1.) * inside, a) * fade;
 }`;
 
-export function createGlass(canvas) {
+const NAMES = ['size', 'box', 'bounds', 'radius', 'dpr', 'live', 'seen', 'fade'];
+
+/** Calls `changed` with whether it can draw, first only if it cannot, then whenever that changes. */
+export function createGlass(canvas, changed) {
   const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false });
-  if (!gl) throw new Error('WebGL2 is not available');
-  const prog = gl.createProgram();
-  for (const [type, src] of [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, FRAG]]) {
-    const s = gl.createShader(type);
-    gl.shaderSource(s, src);
-    gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
-    gl.attachShader(prog, s);
-  }
-  gl.linkProgram(prog);
-  gl.useProgram(prog);
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-  const p = gl.getAttribLocation(prog, 'p');
-  gl.enableVertexAttribArray(p);
-  gl.vertexAttribPointer(p, 2, gl.FLOAT, false, 0, 0);
-  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  const u = Object.fromEntries(['size', 'box', 'bounds', 'radius', 'dpr', 'live', 'seen', 'fade'].map((k) => [k, gl.getUniformLocation(prog, k)]));
+  let u = null;
   let live = 0;
   let before = null;
+
+  // Everything on the graphics card. A driver update or reset drops it.
+  function build() {
+    const prog = gl.createProgram();
+    for (const [type, src] of [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, FRAG]]) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      gl.attachShader(prog, s);
+    }
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return;
+    gl.useProgram(prog);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    const p = gl.getAttribLocation(prog, 'p');
+    gl.enableVertexAttribArray(p);
+    gl.vertexAttribPointer(p, 2, gl.FLOAT, false, 0, 0);
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    u = Object.fromEntries(NAMES.map((k) => [k, gl.getUniformLocation(prog, k)]));
+  }
+
+  canvas.addEventListener('webglcontextlost', (e) => {
+    // Without this the browser never gives it back.
+    e.preventDefault();
+    [u, live, before] = [null, 0, null];
+    changed(false);
+  });
+  canvas.addEventListener('webglcontextrestored', () => {
+    build();
+    changed(!!u);
+  });
+  if (gl) build();
+  if (!u) queueMicrotask(() => changed(false));
 
   return {
     /** Returns true when the picture changed. */
     setBackdrop(buffer) {
+      if (!u) return false;
       if (!buffer || buffer.byteLength < 12) {
         const changed = live === 1;
         live = 0;
@@ -113,6 +134,7 @@ export function createGlass(canvas) {
       return true;
     },
     draw({ w, h, x, y, r, seen }, bounds, fades) {
+      if (!u) return;
       const W = innerWidth, H = innerHeight, dpr = devicePixelRatio;
       const cw = Math.round(W * dpr), ch = Math.round(H * dpr);
       if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }

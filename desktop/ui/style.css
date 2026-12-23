@@ -6,6 +6,8 @@ ul { list-style: none; }
 .soft { color: #ccd1df; }
 #glass { position: absolute; inset: 0; width: 100%; height: 100%; }
 #island { position: absolute; top: 50%; left: 50%; overflow: hidden; visibility: hidden; }
+/* While the graphics card cannot draw the glass. */
+#island.plain { background: rgba(28, 34, 52, .92); }
 #pill { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
 #agents, .unit { display: flex; flex: none; align-items: center; }
 #agents { gap: 10px; }
@@ -16,7 +18,13 @@ ul { list-style: none; }
 .tall .busy { padding: 0 0 7px; }
 .chip { display: inline-flex; align-items: center; gap: 4px; flex: none; font-size: 13px; line-height: 16px; font-weight: 600; color: #fff; }
 .chip img, #panel .chip img { width: 14px; height: 14px; }
-.dot.other { background: #ccd1df; }
+/* Whole pixels, or the same digit looks different from one chip to the next. */
+.chip .n { min-width: 8px; text-align: center; }
+/* In a column the logos and the numbers each stand in line. */
+.tall .chip { width: 26px; }
+/* Work of somebody without a logo: a dot that takes the same room. */
+.other { flex: none; width: 14px; height: 14px; background: radial-gradient(circle, #ccd1df 3.6px, transparent 4.4px); }
+#panel li > .other { width: 16px; height: 16px; }
 .agent { position: relative; flex: none; width: 28px; height: 28px; }
 .agent svg { position: absolute; inset: 0; transform: rotate(-90deg); }
 .agent circle { fill: none; stroke: #fff; stroke-width: 2; }
@@ -85,3 +93,7 @@ h1 { font-size: 27px; line-height: 36px; font-weight: 600; margin: 8px 0 28px; w
 .bar .fast { background: #ff9a4d; }
 /* How much of the week is left. */
 .bar b { position: absolute; top: -4px; width: 2px; height: 12px; margin-left: -1px; border-radius: 1px; background: #fff; box-shadow: 0 0 0 1.5px rgba(28, 34, 52, .75); }
+/* The drawing of this one fills less of its square than the others do. */
+#pill .chip img[src*="grok"], #panel .chip img[src*="grok"] { width: 16px; height: 16px; margin: -1px; }
+.agent img[src*="grok"] { inset: 5px; width: 18px; height: 18px; }
+#panel img[src*="grok"] { width: 18px; height: 18px; margin: -1px; }

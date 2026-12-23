@@ -30,6 +30,8 @@ COOLDOWN = 300
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 _LOCKS = {name: threading.Lock() for name in PROVIDERS}
 _GATE = threading.Lock()
+# The commands that run right now, or None once the program ends.
+_RUNNING = set()
 
 
 class Unreadable(ValueError):
@@ -256,8 +258,11 @@ def stop_tree(process):
     if process.poll() is not None:
         return
     if os.name == "nt":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+        try:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], timeout=5,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
     else:
         try:
             os.killpg(process.pid, signal.SIGKILL)
@@ -265,6 +270,29 @@ def stop_tree(process):
             pass
     if process.poll() is None:
         process.kill()
+
+
+def stop_all():
+    """End the commands that are still running and start no more, because this program ends."""
+    global _RUNNING
+    with _GATE:
+        running, _RUNNING = list(_RUNNING or ()), None
+    threads = [threading.Thread(target=stop_tree, args=(process,)) for process in running]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+
+def _start(command, env):
+    with _GATE:
+        if _RUNNING is None:
+            raise OSError("This program ends")
+        process = subprocess.Popen(command, cwd=state_dir(), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                   stderr=subprocess.DEVNULL, start_new_session=os.name != "nt",
+                                   creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+        _RUNNING.add(process)
+        return process
 
 
 def request(provider, config=None):
@@ -276,48 +304,56 @@ def _run(provider, command):
     # would make it act as part of the session that started us.
     state_dir().mkdir(parents=True, exist_ok=True)
     env = {k: v for k, v in os.environ.items() if k == "CLAUDE_CONFIG_DIR" or not k.startswith("CLAUDE")}
-    with subprocess.Popen(command, cwd=state_dir(), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL, start_new_session=os.name != "nt",
-                          creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0) as process:
-        if provider != "codex":
-            try:
-                raw, _ = process.communicate(timeout=60)
-            except subprocess.TimeoutExpired:
-                stop_tree(process)
-                raise
-            if process.returncode:
-                raise ValueError("Usage command failed")
-            if provider == "claude":
-                return understand(parse_claude, raw.decode("utf-8", "replace"))
-            parse = parse_grok if provider == "grok" else parse_antigravity
-            return understand(lambda text: parse(json.loads(text)), raw)
+    process = _start(command, env)
+    try:
+        with process as opened:
+            return _answer(provider, opened)
+    finally:
+        with _GATE:
+            if _RUNNING is not None:
+                _RUNNING.discard(process)
 
-        result = []
 
-        def exchange():
-            try:
-                result.append(rpc(process))
-            except Unreadable as error:
-                result.append(error)
-            except (OSError, ValueError, TypeError, AttributeError, KeyError):
-                pass
-
-        thread = threading.Thread(target=exchange, daemon=True)
-        thread.start()
-        thread.join(15)
-        if thread.is_alive():
-            stop_tree(process)
-            raise TimeoutError
-        process.stdin.close()
+def _answer(provider, process):
+    if provider != "codex":
         try:
-            process.wait(timeout=0.5)
+            raw, _ = process.communicate(timeout=60)
         except subprocess.TimeoutExpired:
             stop_tree(process)
-        if not result:
-            raise ValueError("No rate limits returned")
-        if isinstance(result[0], Unreadable):
-            raise result[0]
-        return result[0]
+            raise
+        if process.returncode:
+            raise ValueError("Usage command failed")
+        if provider == "claude":
+            return understand(parse_claude, raw.decode("utf-8", "replace"))
+        parse = parse_grok if provider == "grok" else parse_antigravity
+        return understand(lambda text: parse(json.loads(text)), raw)
+
+    result = []
+
+    def exchange():
+        try:
+            result.append(rpc(process))
+        except Unreadable as error:
+            result.append(error)
+        except (OSError, ValueError, TypeError, AttributeError, KeyError):
+            pass
+
+    thread = threading.Thread(target=exchange, daemon=True)
+    thread.start()
+    thread.join(15)
+    if thread.is_alive():
+        stop_tree(process)
+        raise TimeoutError
+    process.stdin.close()
+    try:
+        process.wait(timeout=0.5)
+    except subprocess.TimeoutExpired:
+        stop_tree(process)
+    if not result:
+        raise ValueError("No rate limits returned")
+    if isinstance(result[0], Unreadable):
+        raise result[0]
+    return result[0]
 
 
 def refresh_quota(provider, config=None):

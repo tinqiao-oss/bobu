@@ -7,6 +7,8 @@ pub const PANEL: (f64, f64) = (680.0, 196.0);
 pub const MARGIN: f64 = 70.0;
 /// Distance between the glass and the screen edge it is attached to.
 const GAP: f64 = 14.0;
+/// The longest pill, in a row and in a column. The same numbers are in app.js.
+const LONGEST: (f64, f64) = (680.0, 300.0);
 /// Dropped closer than this to an edge, the island attaches to it.
 const SNAP: f64 = 90.0;
 /// A border between two screens does not stop the cursor, so it gets a wider trigger strip.
@@ -126,8 +128,8 @@ impl Place {
     /// The logos stand in a row, or in a column on the sides.
     pub fn pill(&self, length: f64) -> (f64, f64) {
         match self.edge {
-            Edge::Left | Edge::Right => (44.0, length),
-            _ => (length, 44.0),
+            Edge::Left | Edge::Right => (44.0, length.clamp(44.0, LONGEST.1)),
+            _ => (length.clamp(44.0, LONGEST.0), 44.0),
         }
     }
 
@@ -242,6 +244,12 @@ impl Island {
     /// Being dragged or gliding to its place.
     pub fn moving(&self) -> bool {
         matches!(self.motion, Motion::Dragging(_) | Motion::Settling { .. })
+    }
+
+    /// Whether a click here is meant for the open panel, not for what lies behind its shadow.
+    pub fn takes(&self, p: (f64, f64)) -> bool {
+        self.view == View::Open
+            && (!matches!(self.motion, Motion::Rest) || Rect::around(self.center, PANEL, self.screen.scale).has(p))
     }
 
     pub fn move_to(&mut self, place: Place, screen: Screen) {
@@ -470,6 +478,29 @@ mod tests {
         d.toggle();
         d.wait(8100);
         assert_eq!(d.isl.view, View::Pill);
+    }
+
+    #[test]
+    fn clicks_beside_the_panel_are_not_for_it() {
+        let mut d = Desk::new();
+        assert!(!d.isl.takes(d.isl.center));
+        d.toggle();
+        let (x, y) = d.isl.center;
+        assert!(d.isl.takes((x + 339.0, y)) && !d.isl.takes((x + 345.0, y)) && !d.isl.takes((x, y + 100.0)));
+        // Except while it is dragged: the cursor may get ahead of it.
+        d.at(x, y, 30);
+        d.input.button = true;
+        d.wait(20);
+        d.at(x + 50.0, y, 10);
+        assert!(d.isl.takes((x + 900.0, y)));
+    }
+
+    #[test]
+    fn a_long_pill_keeps_to_its_window() {
+        let place = |edge| Place { edge, x: 0.5, y: 0.5 };
+        assert_eq!(place(Edge::Top).pill(900.0), (680.0, 44.0));
+        assert_eq!(place(Edge::Left).pill(900.0), (44.0, 300.0));
+        assert_eq!(place(Edge::Left).pill(10.0), (44.0, 44.0));
     }
 
     #[test]

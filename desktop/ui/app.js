@@ -14,6 +14,8 @@ const el = (tag, cls, text) => {
 // attached edge and slides out over it to hide.
 const PANEL = { w: 680, h: 196 };
 const GAP = 14;
+// The longest pill, in a row and in a column. The same numbers are in island.rs.
+const LONGEST = [680, 300];
 const SIDE = { top: [0, -1], bottom: [0, 1], left: [-1, 0], right: [1, 0], free: [0, 0] };
 const KEYS = ['w', 'h', 'x', 'y', 'r', 'panel', 'seen'];
 
@@ -28,7 +30,11 @@ function restAt({ view, edge, pill: [w, h] }) {
 }
 
 const still = matchMedia('(prefers-reduced-motion: reduce)');
-const glass = createGlass($('glass'));
+const glass = createGlass($('glass'), (works) => {
+  $('island').classList.toggle('plain', !works);
+  frameDirty = true;
+  if (view !== 'hidden') wake();
+});
 let goal = restAt({ view: 'hidden', edge: 'top', pill: [120, 44] });
 const now = { ...goal };
 const speed = Object.fromEntries(KEYS.map((k) => [k, 0]));
@@ -41,6 +47,7 @@ let last = 0;
 let ticking = false;
 let shown = null;
 let fitted = 0;
+let turn = 0;
 
 // Name, logo, how the `by` of a reported run mentions it, and what the logo already says of a model.
 const AGENTS = {
@@ -92,6 +99,11 @@ function logo(agent) {
   return img;
 }
 
+// The logo of who does the work, or a dot for others.
+function mark(agent) {
+  return agent ? logo(agent) : el('i', 'other');
+}
+
 // The model as it is written next to the logo: "6.3 Astra", "Neon", "4.7", "Opus 5.6".
 function modelOf(row) {
   return row.model?.replace(AGENTS[agentOf(row)]?.[3] ?? '', '');
@@ -107,14 +119,14 @@ function chips(rows, names = false) {
   }
   return [...groups.values()].map(({ agent, name, n }) => {
     const chip = el('span', 'chip');
-    chip.append(agent ? logo(agent) : el('i', 'dot other'), !name ? `${n}` : n > 1 ? `${name} ×${n}` : name);
+    chip.append(mark(agent), !name ? el('span', 'n', `${n}`) : n > 1 ? `${name} ×${n}` : name);
     return chip;
   });
 }
 
 function line(row, detailed) {
   const li = el('li'), agent = agentOf(row), running = row.state === 'running';
-  li.append(agent ? logo(agent) : el('i'), el('span', 'name', [row.by, row.title].filter(Boolean).join(' · ')));
+  li.append(mark(agent), el('span', 'name', [row.by, row.title].filter(Boolean).join(' · ')));
   if (row.model) li.append(el('span', 'model', modelOf(row)));
   if (!detailed) li.append(...chips([row]));
   li.append(el('span', `soft ${row.state}`, running ? ago(row.since) : t.states[row.state]));
@@ -223,7 +235,11 @@ function render({ edge, data, lang }) {
   const tall = edge === 'left' || edge === 'right', agents = $('agents');
   $('pill').className = tall ? 'tall' : '';
   agents.replaceChildren(...mine.map((k) => badge(k, rows.filter((r) => agentOf(r) === k), data?.quota[k])));
-  const length = Math.ceil(tall ? agents.offsetHeight : agents.offsetWidth) + 16;
+  // An even number keeps the pill, which is centred, on whole pixels. What does not fit gets smaller.
+  agents.style.zoom = 1;
+  const size = tall ? agents.offsetHeight : agents.offsetWidth, room = LONGEST[tall ? 1 : 0] - 16;
+  if (size > room) agents.style.zoom = room / size;
+  const length = Math.min(room, Math.ceil(size / 2) * 2) + 16;
   if (length !== fitted) invoke('fit', { length: fitted = length });
 
   const label = $('label');
@@ -312,10 +328,12 @@ function wake() {
 
 // Refresh what the glass shows of the screen behind it, only while it is visible.
 let filming = false;
+let hiddenAt = 0;
 async function film() {
   if (filming) return;
   filming = true;
-  while (view !== 'hidden' || ticking) {
+  // After hiding, only as long as it takes to slide out: a hidden page may get no more frames.
+  while (view !== 'hidden' || performance.now() - hiddenAt < 600) {
     const start = performance.now();
     if (glass.setBackdrop(await invoke('backdrop'))) { frameDirty = true; wake(); }
     const gap = dragging ? 12 : view === 'open' || ticking ? 33 : 250;
@@ -328,17 +346,24 @@ async function show(data) {
   if (!data) return;
   shown = data;
   render(data);
-  if (view === 'hidden' && !ticking) {
+  const mine = ++turn, asleep = view === 'hidden' && !ticking;
+  if (asleep) {
     // Start from behind the current edge, which may have changed while hidden.
     Object.assign(now, restAt({ ...data, view: 'hidden' }));
   }
   if (view === 'hidden' && data.view !== 'hidden') {
     // Have the first picture ready before the glass drops in.
-    glass.setBackdrop(await invoke('backdrop'));
+    const picture = await invoke('backdrop');
+    // Something newer came in the meantime.
+    if (mine !== turn) return;
+    glass.setBackdrop(picture);
   }
+  if (view !== 'hidden' && data.view === 'hidden') hiddenAt = performance.now();
   ({ view, edge, bounds, dragging } = data);
   goal = restAt(data);
   document.documentElement.classList.toggle('dragging', dragging);
+  // Nothing to draw, and the screen must not be read.
+  if (asleep && view === 'hidden') return;
   frameDirty = true;
   wake();
   film();
@@ -349,4 +374,5 @@ setInterval(() => { if (shown && view !== 'hidden') render(shown); }, 15000);
 addEventListener('resize', () => { frameDirty = true; wake(); });
 addEventListener('contextmenu', (e) => e.preventDefault());
 await listen('view', (e) => show(e.payload));
-show(await invoke('state'));
+const first = await invoke('state');
+if (!shown) show(first);

@@ -68,7 +68,8 @@ def read_json(path, kind=dict):
         with open_shared(path) as stream:
             raw = stream.read(65537)
         if len(raw) <= 65536:
-            value = json.loads(raw.decode("utf-8"), parse_constant=reject_constant)
+            # Windows PowerShell 5.1 starts its UTF-8 files with a byte order mark.
+            value = json.loads(raw.decode("utf-8-sig"), parse_constant=reject_constant)
             if isinstance(value, kind):
                 return value
     except (OSError, ValueError, RecursionError):
