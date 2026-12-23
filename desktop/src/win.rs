@@ -107,14 +107,19 @@ pub fn screen_at(x: i32, y: i32) -> Screen {
         let (mut dx, mut dy) = (96, 96);
         GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
         let r = info.rcMonitor;
+        let rect = |r: RECT| Rect { left: r.left as f64, top: r.top as f64, right: r.right as f64, bottom: r.bottom as f64 };
+        let work = rect(info.rcWork);
+        let dpi = dx as f64 / 96.0;
+        let zoom = Screen::zoom_to_fit(dpi, &work);
         let beyond = |x, y| !MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL).is_null();
         let (cx, cy) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
         // Test next to the cursor where it is on this screen: neighbours may cover only part of an edge.
         let (px, py) = (if x >= r.left && x < r.right { x } else { cx }, if y >= r.top && y < r.bottom { y } else { cy });
         Screen {
-            area: Rect { left: r.left as f64, top: r.top as f64, right: r.right as f64, bottom: r.bottom as f64 },
-            work_bottom: info.rcWork.bottom as f64,
-            scale: dx as f64 / 96.0,
+            area: rect(r),
+            work,
+            scale: dpi * zoom,
+            zoom,
             shared: [beyond(px, r.top - 1), beyond(px, r.bottom), beyond(r.left - 1, py), beyond(r.right, py)],
         }
     }

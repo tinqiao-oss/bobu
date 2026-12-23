@@ -7,12 +7,15 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 
+_FRACTION = re.compile(r"\.(\d+)")
 _EMAIL = re.compile(r"[^\s/\\]+@[^\s/\\]+\.[A-Za-z]{2,}")
 
 
 def seconds(value):
     """Unix time of an ISO date, or None."""
     try:
+        # Python 3.10 only takes three or six decimals.
+        value = _FRACTION.sub(lambda found: "." + found[1][:6].ljust(6, "0"), value)
         stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
         return (stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)).timestamp()
     except (ValueError, TypeError, AttributeError, OverflowError, OSError):

@@ -40,9 +40,15 @@ fn payload(isl: &Island, data: &Option<Value>, chinese: bool) -> Value {
         View::Open => "open",
     };
     // Screen bounds in window coordinates: nothing may be drawn on a neighbouring screen.
-    // At the bottom it slides behind the taskbar.
-    let (a, s) = (isl.screen.area, isl.screen.scale);
-    let bottom = if isl.place.edge == Edge::Bottom { isl.screen.work_bottom } else { a.bottom };
+    // At its own edge it slides behind the taskbar.
+    let (mut a, work, s) = (isl.screen.area, isl.screen.work, isl.screen.scale);
+    match isl.place.edge {
+        Edge::Top => a.top = work.top,
+        Edge::Bottom => a.bottom = work.bottom,
+        Edge::Left => a.left = work.left,
+        Edge::Right => a.right = work.right,
+        Edge::Free => {}
+    }
     let x = |v: f64| (v - isl.center.0) / s + WINDOW.0 / 2.0;
     let y = |v: f64| (v - isl.center.1) / s + WINDOW.1 / 2.0;
     json!({
@@ -50,7 +56,7 @@ fn payload(isl: &Island, data: &Option<Value>, chinese: bool) -> Value {
         "edge": isl.place.edge.name(),
         "pill": isl.place.pill(isl.length),
         "dragging": isl.dragging(),
-        "bounds": (!isl.moving()).then(|| [x(a.left), y(a.top), x(a.right), y(bottom)]),
+        "bounds": (!isl.moving()).then(|| [x(a.left), y(a.top), x(a.right), y(a.bottom)]),
         "data": data,
         "lang": if chinese { "zh" } else { "en" },
     })
@@ -144,6 +150,7 @@ fn run_loop(app: AppHandle, hwnd: win::Handle, toggle: win::Handle) {
     let mut sent = Value::Null;
     let mut shown_at = (f64::NAN, f64::NAN);
     let mut through = true;
+    let mut zoom = 1.0;
     let quit = win::quit_event();
 
     loop {
@@ -195,6 +202,10 @@ fn run_loop(app: AppHandle, hwnd: win::Handle, toggle: win::Handle) {
         if isl.view != View::Hidden && isl.center != shown_at {
             shown_at = isl.center;
             win::show(hwnd, isl.center, WINDOW, isl.screen.scale);
+        }
+        if isl.screen.zoom != zoom {
+            zoom = isl.screen.zoom;
+            let _ = app.get_webview_window("main").map(|w| w.set_zoom(zoom));
         }
         let next = payload(&isl, &data, shared.chinese.load(Relaxed));
         if next != sent {

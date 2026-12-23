@@ -63,14 +63,21 @@ impl Rect {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Screen {
     pub area: Rect,
-    /// Bottom of the area above the taskbar.
-    pub work_bottom: f64,
+    /// Without the taskbar.
+    pub work: Rect,
+    /// Screen pixels per pixel of the page: the scale of Windows times `zoom`.
     pub scale: f64,
+    pub zoom: f64,
     /// Does another screen continue behind this edge: top, bottom, left, right.
     pub shared: [bool; 4],
 }
 
 impl Screen {
+    /// 1, or less where the panel is wider than the screen at the scale of Windows.
+    pub fn zoom_to_fit(dpi: f64, work: &Rect) -> f64 {
+        ((work.right - work.left) / (PANEL.0 + 2.0 * GAP) / dpi).clamp(0.5, 1.0)
+    }
+
     pub fn middle(&self) -> (i32, i32) {
         let a = self.area;
         (((a.left + a.right) / 2.0) as i32, ((a.top + a.bottom) / 2.0) as i32)
@@ -96,10 +103,10 @@ impl Place {
     fn dropped(c: (f64, f64), s: &Screen) -> Place {
         let p = Rect::around(c, PANEL, s.scale);
         let gaps = [
-            (p.top - s.area.top, Edge::Top),
-            (s.work_bottom - p.bottom, Edge::Bottom),
-            (p.left - s.area.left, Edge::Left),
-            (s.area.right - p.right, Edge::Right),
+            (p.top - s.work.top, Edge::Top),
+            (s.work.bottom - p.bottom, Edge::Bottom),
+            (p.left - s.work.left, Edge::Left),
+            (s.work.right - p.right, Edge::Right),
         ];
         let near = gaps.into_iter().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
         Place {
@@ -112,8 +119,8 @@ impl Place {
     /// Panel centre in screen pixels; the whole panel always fits on the screen.
     fn center(&self, s: &Screen) -> (f64, f64) {
         let (w, h) = ((PANEL.0 / 2.0 + GAP) * s.scale, (PANEL.1 / 2.0 + GAP) * s.scale);
-        let (x0, y0) = (s.area.left + w, s.area.top + h);
-        let (x1, y1) = ((s.area.right - w).max(x0), (s.work_bottom - h).max(y0));
+        let (x0, y0) = (s.work.left + w, s.work.top + h);
+        let (x1, y1) = ((s.work.right - w).max(x0), (s.work.bottom - h).max(y0));
         let x = (s.area.left + self.x * (s.area.right - s.area.left)).clamp(x0, x1);
         let y = (s.area.top + self.y * (s.area.bottom - s.area.top)).clamp(y0, y1);
         match self.edge {
@@ -362,7 +369,7 @@ mod tests {
 
     fn screen(left: f64, w: f64, h: f64, scale: f64, shared: [bool; 4]) -> Screen {
         let area = Rect { left, top: 0.0, right: left + w, bottom: h };
-        Screen { area, work_bottom: h - 48.0 * scale, scale, shared }
+        Screen { area, work: Rect { bottom: h - 48.0 * scale, ..area }, scale, zoom: 1.0, shared }
     }
 
     /// Two screens side by side, like a desk with a wide main screen on the left.
@@ -496,6 +503,31 @@ mod tests {
     }
 
     #[test]
+    fn it_keeps_clear_of_a_taskbar_on_any_side() {
+        let mut s = screen(0.0, 2000.0, 1000.0, 1.0, [false; 4]);
+        s.work = Rect { left: 60.0, top: 50.0, right: 1930.0, bottom: 920.0 };
+        for (edge, center) in [(Edge::Top, (1000.0, 162.0)), (Edge::Bottom, (1000.0, 808.0)),
+                               (Edge::Left, (414.0, 500.0)), (Edge::Right, (1576.0, 500.0))] {
+            let place = Place { edge, x: 0.5, y: 0.5 };
+            assert_eq!(place.center(&s), center);
+            assert_eq!(Place::dropped(center, &s).edge, edge);
+            // The cursor still pushes against the edge of the screen itself.
+            let at = match edge { Edge::Top => (1000.0, 0.0), Edge::Bottom => (1000.0, 999.0),
+                                  Edge::Left => (0.0, 500.0), _ => (1999.0, 500.0) };
+            assert!(place.pushed(&s, at));
+        }
+    }
+
+    #[test]
+    fn it_shrinks_only_where_it_would_not_fit() {
+        let work = |right| Rect { left: 0.0, top: 0.0, right, bottom: 1000.0 };
+        assert_eq!(Screen::zoom_to_fit(1.5, &work(2560.0)), 1.0);
+        assert_eq!(Screen::zoom_to_fit(2.0, &work(1062.0)), 0.75);
+        // A screen that is not there yet.
+        assert_eq!(Screen::zoom_to_fit(1.0, &work(0.0)), 0.5);
+    }
+
+    #[test]
     fn a_long_pill_keeps_to_its_window() {
         let place = |edge| Place { edge, x: 0.5, y: 0.5 };
         assert_eq!(place(Edge::Top).pill(900.0), (680.0, 44.0));
@@ -568,6 +600,6 @@ mod tests {
         let mut d = Desk::new();
         d.drag(100.0, 1400.0);
         let r = Rect::around(d.isl.center, PANEL, 1.0);
-        assert!(r.left >= 0.0 && r.bottom <= d.screens[0].work_bottom, "{r:?}");
+        assert!(r.left >= 0.0 && r.bottom <= d.screens[0].work.bottom, "{r:?}");
     }
 }

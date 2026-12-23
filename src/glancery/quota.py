@@ -219,7 +219,8 @@ def _command(provider, cmd):
         raise FileNotFoundError(name)
     args = [exe, *_ARGS[provider]]
     if os.name == "nt" and exe.lower().endswith((".cmd", ".bat")):
-        return [os.environ.get("COMSPEC", "cmd.exe"), "/d", "/c", *args]
+        # With /s, cmd takes off the outer quotes and leaves those around a path with spaces.
+        return f'"{os.environ.get("COMSPEC", "cmd.exe")}" /d /s /c "{subprocess.list2cmdline(args)}"'
     return args
 
 

@@ -1,4 +1,5 @@
 import re
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -43,6 +44,14 @@ class Storage(LocalCase):
                 stream.write(content)
             self.assertIsNone(store.read_json(self.home / name))
         self.assertIsNone(store.read_json(self.home / "absent.json"))
+
+    def test_dates_with_any_number_of_decimals(self):
+        for text, fraction in (("", 0), (".5", 0.5), (".581", 0.581), (".5815141", 0.581514), (".581514100", 0.581514)):
+            with patch("glancery.store.datetime", wraps=datetime) as used:
+                self.assertAlmostEqual(store.seconds(f"2026-12-23T01:02:03{text}Z"), 1797987723 + fraction, places=5)
+            # The only lengths that Python 3.10 knows.
+            self.assertIn(len(used.fromisoformat.call_args[0][0]), (25, 32))
+        self.assertIsNone(store.seconds(None))
 
     def test_atomic_failure(self):
         target = self.home / "value.json"

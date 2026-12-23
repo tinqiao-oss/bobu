@@ -57,6 +57,7 @@ Name: "{userprograms}\Glancery"; Filename: "{app}\Glancery.exe"
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Glancery"; ValueData: """{app}\Glancery.exe"""; Tasks: autostart
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Glancery"; Flags: deletevalue; Tasks: not autostart; Check: StartsThisCopy
 
 [Run]
 Filename: "{app}\Glancery.exe"; Description: "{cm:LaunchProgram,Glancery}"; Flags: nowait postinstall skipifsilent
@@ -98,12 +99,17 @@ begin
     Exec(ExpandConstant('{app}\Glancery.exe'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
-procedure CurUninstallStepChanged(Step: TUninstallStep);
+{ Another copy may have its own entry under this name. }
+function StartsThisCopy: Boolean;
 var
   Command: String;
 begin
-  { Another copy may have its own entry under this name. }
-  if (Step = usUninstall) and RegQueryStringValue(HKCU, RunKey, 'Glancery', Command)
-    and (CompareText(Command, '"' + ExpandConstant('{app}\Glancery.exe') + '"') = 0) then
+  Result := RegQueryStringValue(HKCU, RunKey, 'Glancery', Command)
+    and (CompareText(Command, '"' + ExpandConstant('{app}\Glancery.exe') + '"') = 0);
+end;
+
+procedure CurUninstallStepChanged(Step: TUninstallStep);
+begin
+  if (Step = usUninstall) and StartsThisCopy then
     RegDeleteValue(HKCU, RunKey, 'Glancery');
 end;
