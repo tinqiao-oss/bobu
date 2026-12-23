@@ -140,7 +140,7 @@ function line(row, detailed) {
   li.append(mark(agent, running), el('span', 'name', [row.by, row.title].filter(Boolean).join(' · ')));
   if (row.model) li.append(el('span', 'model', modelOf(row)));
   if (!detailed) li.append(...chips([row]));
-  li.append(el('span', `soft ${row.state}`, running ? ago(row.since) : t.states[row.state]));
+  li.append(...context(row), el('span', `soft time ${row.state}`, running ? ago(row.since) : t.states[row.state]));
   return li;
 }
 
@@ -162,36 +162,53 @@ function weekLeft(pool) {
   return pool?.resets ? Math.min(100, Math.max(0, pool.resets - Date.now() / 1000) / WEEK * 100) : pool?.left ?? 0;
 }
 
-// The quota left, the same everywhere: white is what is left for the rest of the week, green what is spare on
-// top of that, yellow what was used up faster than the week passes. The tick is how much of the week is left.
-function meter(pool, ring) {
-  const left = pool?.left ?? 0, time = weekLeft(pool);
-  const parts = [['', 0, Math.min(left, time)], ['spare', time, left], ['fast', left, time]].filter(([, from, to]) => to - from >= 0.5);
-  if (!ring) {
-    const bar = el('div', 'bar');
-    for (const [cls, from, to] of parts) {
-      const i = el('i', cls);
-      [i.style.left, i.style.width] = [`${from}%`, `${to - from}%`];
-      bar.append(i);
-    }
-    if (pool?.resets) {
-      const tick = el('b');
-      tick.style.left = `${time}%`;
-      bar.append(tick);
-    }
-    return bar;
+// Parts of a bar or of a ring are [class, from, to] in percent.
+function bar(parts) {
+  const box = el('div', 'bar');
+  for (const [cls, from, to] of parts) {
+    const i = el('i', cls);
+    [i.style.left, i.style.width] = [`${from}%`, `${to - from}%`];
+    box.append(i);
   }
+  return box;
+}
+
+function ring(size, parts) {
   const svg = document.createElementNS(SVG, 'svg');
-  svg.setAttribute('viewBox', '0 0 28 28');
+  svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
   svg.setAttribute('class', 'ring');
-  const tick = pool?.resets ? [['cut', time - 2.6, time + 2.6], ['tick', time - 1.1, time + 1.1]] : [];
-  for (const [cls, from, to] of [['track', 0, 100], ...parts, ...tick]) {
+  for (const [cls, from, to] of [['track', 0, 100], ...parts]) {
     const c = document.createElementNS(SVG, 'circle');
-    for (const [k, v] of Object.entries({ class: cls, cx: 14, cy: 14, r: 13, pathLength: 100,
+    for (const [k, v] of Object.entries({ class: cls, cx: size / 2, cy: size / 2, r: size / 2 - 1, pathLength: 100,
       'stroke-dasharray': `${to - from} 100`, 'stroke-dashoffset': -from })) c.setAttribute(k, v);
     svg.append(c);
   }
   return svg;
+}
+
+// How much a conversation holds. When the ring or bar is full it is compacted; close to that it turns yellow.
+function context(row, large) {
+  if (!row.context) return [];
+  const { used, line } = row.context, part = line ? Math.min(100, used / line * 100) : 0, near = part >= 85;
+  const parts = [[near ? 'fast' : '', 0, part]], size = (tokens) => `${Math.round(tokens / 1000)}k`;
+  const box = el('span', near ? 'context near' : 'context'), n = el('b', '', size(used));
+  box.append(...(!line ? [n] : large ? [n, bar(parts), size(line)] : [ring(14, parts), n]));
+  return [box];
+}
+
+// The quota left, the same everywhere: white is what is left for the rest of the week, green what is spare on
+// top of that, yellow what was used up faster than the week passes. The tick is how much of the week is left.
+function meter(pool, round) {
+  const left = pool?.left ?? 0, time = weekLeft(pool);
+  const parts = [['', 0, Math.min(left, time)], ['spare', time, left], ['fast', left, time]].filter(([, from, to]) => to - from >= 0.5);
+  if (round) return ring(28, [...parts, ...(pool?.resets ? [['cut', time - 2.6, time + 2.6], ['tick', time - 1.1, time + 1.1]] : [])]);
+  const box = bar(parts);
+  if (pool?.resets) {
+    const tick = el('b');
+    tick.style.left = `${time}%`;
+    box.append(tick);
+  }
+  return box;
 }
 
 function percent(pool) {
@@ -300,8 +317,9 @@ function render({ edge, data, lang, hidden, taken }) {
   const items = [];
   if (top) {
     if (top.model) label.append(el('span', 'model', modelOf(top)));
-    if (detailed(top)) items.push(under(top));
-    else label.append(...chips([top]));
+    const below = detailed(top), beside = below ? [] : chips([top]);
+    if (below) items.push(under(top));
+    label.append(...beside, ...context(top, !beside.length));
   }
   for (const row of rest.slice(0, fits)) items.push(...(detailed(row) ? [line(row, true), under(row)] : [line(row)]));
   $('panel').classList.toggle('full', items.length + (rest.length > fits) + note.length > 2);

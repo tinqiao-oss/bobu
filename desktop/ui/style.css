@@ -98,7 +98,8 @@ ul { list-style: none; }
 #panel.bare { grid-template-columns: minmax(0, 1fr); }
 #panel.bare section + section { display: none; }
 #panel p { font-size: 14px; line-height: 20px; }
-#label { display: flex; align-items: center; gap: 8px; color: var(--waiting-text); }
+/* What does not fit wraps to a second line, which is not seen. */
+#label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; height: 20px; overflow: hidden; color: var(--waiting-text); white-space: nowrap; }
 #panel img { width: 16px; height: 16px; flex: none; }
 #label.calm { color: var(--soft); }
 #label.done { color: var(--done-text); }
@@ -113,10 +114,19 @@ h1 { font-size: 27px; line-height: 36px; font-weight: 600; margin: 8px 0 28px; w
 /* Three lines under the title need the space around it. */
 .full h1 { margin: 5px 0 13px; }
 .full #running { gap: 6px; }
-#running li > .soft { flex: none; margin-left: auto; padding-left: 6px; }
+#running li > .time { flex: none; margin-left: auto; padding-left: 6px; min-width: 54px; text-align: right; }
 #running { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 #running li { display: flex; align-items: center; gap: 10px; font-size: 15px; line-height: 21px; }
 .model { flex: none; color: var(--soft); font-size: 13px; }
+/* How much of the context is used. */
+.context { display: flex; flex: none; align-items: center; margin-left: auto; color: var(--soft); font-size: 13px; }
+#running .context + .time { margin-left: 0; }
+.context b { min-width: 28px; font-weight: 600; color: var(--ink); }
+.context b:first-child { text-align: right; }
+.context .ring { width: 13px; height: 13px; margin-right: 5px; }
+.context .bar { width: 64px; margin: 0 7px; }
+.near b { color: var(--fast); }
+[data-theme="light"] .near b { color: var(--stopped-text); }
 /* The subagents of the row above. */
 #running .under { position: relative; padding-left: 26px; gap: 14px; overflow: hidden; }
 #running .under::before { content: ""; position: absolute; left: 7px; top: 3px; width: 8px; height: 8px; border: solid var(--twig); border-width: 0 0 1px 1px; }
@@ -197,6 +207,11 @@ h1 { font-size: 27px; line-height: 36px; font-weight: 600; margin: 8px 0 28px; w
   #quota .sub::before, #quota small { display: none; }
   #quota .time { font-size: 13px; line-height: 18px; }
   #quota .stale .time { font-size: 11px; }
+  /* Less room for the tasks. */
+  .context .bar { width: 40px; margin: 0 5px; }
+  #running li { gap: 8px; }
+  #running li > .time { min-width: 38px; padding-left: 2px; }
+  #running .under { gap: 14px; }
 }
 
 /* Dial: figures like on an instrument, over a scale with a mark for every day. */

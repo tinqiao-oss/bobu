@@ -15,11 +15,12 @@ process while it is read, and the processes above that one tell who it belongs t
 
 The formats of the first four are not documented. Anything unexpected drops that one session, and
 marks the source as odd if it looks like the format has changed.
-Only titles, states and times leave this module.
+Only titles, models, states, times and the size of the context leave this module.
 """
 
 import json
 import os
+import re
 import sqlite3
 import time
 from datetime import date, timedelta
@@ -29,6 +30,7 @@ from . import proc, transcript
 from .paths import state_dir
 from .quota import codex_week, number
 from .store import clean, open_shared, read_json, seconds, trace
+from .transcript import inside
 
 DONE_FOR = 600
 SILENT = 1800
@@ -38,11 +40,16 @@ ODD_FOR = 60
 TAIL = 1024 * 1024
 
 
-def row(source, session, title, state, since, subs=(), model=None):
-    """subs are (title, model) of each running subagent."""
+def row(source, session, title, state, since, subs=(), model=None, context=None):
+    """subs are (title, model) of each running subagent. context is how many tokens the conversation holds
+    and at how many it is compacted, if known."""
     found = {"id": f"{source}:{session}", "source": source, "title": title, "state": state, "since": int(since)}
     if model:
         found["model"] = model
+    # In whole thousands, or it would change with every line that is written.
+    context = {key: round(value / 1000) * 1000 for key, value in zip(("used", "line"), context or ()) if number(value) and value >= 500}
+    if "used" in context:
+        found["context"] = context
     if subs:
         found["subs"] = [{"source": source, "title": t, **({"model": m} if m else {})} for t, m in subs]
     return found
@@ -129,13 +136,24 @@ class Databases:
         return answer
 
 
+def tokens(value):
+    """200000, "200k" and "1M" as a number."""
+    found = re.fullmatch(r"(\d+(?:\.\d+)?)([kKmM]?)", str(value).strip())
+    return float(found[1]) * {"": 1, "k": 1000, "m": 1_000_000}[found[2].lower()] if found else 0
+
+
 class Claude:
     name, odd = "claude", False
+    # From these versions on a model has a window of a million tokens, and by default is compacted as if it were 400,000.
+    WIDE = {"fable": (0, 0), "opus": (4, 7), "sonnet": (5, 0), "haiku": (5, 5)}
+    # So much is kept free for the answer and the summary: "auto" of 400,000 compacts at 367,000.
+    FREE = 33_000
 
     def __init__(self):
         self.root = Path(os.getenv("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
         self.busy = set()
         self.sessions = Folder(self.root, "sessions/*.json")
+        self.settings = Folder(self.root, "settings.json")
         self.paths = {}
         self.pids = {}
         self.finished = {}
@@ -172,9 +190,29 @@ class Claude:
             self.paths[session] = str(found)
         return transcript.claude(self.paths[session])
 
+    def line(self, settings, model, used):
+        """Where a conversation is compacted, by the rules in Claude Code's documentation. None if they do not tell."""
+        known = re.match(r"claude-([a-z]+)-(\d+)(?:-(\d{1,2})(?!\d))?", str(model))
+        own = inside(settings, "env")
+        env = {**os.environ, **own} if isinstance(own, dict) else os.environ
+        # The last one is a percentage, with rules of its own.
+        other = ("DISABLE_COMPACT", "DISABLE_AUTO_COMPACT", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE")
+        if (not known or known[1] not in self.WIDE or inside(settings, "autoCompactEnabled") is False
+                or any(str(env.get(name, "0")) not in ("", "0", "false") for name in other)):
+            return None
+        wide = (int(known[2]), int(known[3] or 0)) >= self.WIDE[known[1]]
+        chosen = (env.get("CLAUDE_CODE_AUTO_COMPACT_WINDOW"), inside(settings, "modelSettings", model, "autoCompactWindow"),
+                  inside(settings, "autoCompactWindow"))
+        window = next((max(size, 100_000) for size in map(tokens, chosen) if size), 400_000 if wide else 200_000)
+        # Holding more than that, it has the long window: an older model with [1m], or a long conversation that was resumed.
+        if number(used) and used > window:
+            window, wide = 1_000_000, True
+        return min(window, 1_000_000 if wide else 200_000) - self.FREE
+
     def rows(self, now):
         own = os.path.normcase(state_dir())
         self.pids, self.odd = {}, False
+        settings = self.settings.read().get("settings")
         for data in self.sessions.read().values():
             session, status = clean(data.get("sessionId")), data.get("status")
             pid, changed = data.get("pid"), data.get("statusUpdatedAt")
@@ -207,7 +245,8 @@ class Claude:
             if state == "done" and info.get("interrupted"):
                 state = "idle"
             title = info.get("title") or clean(data.get("name")) or untitled("Claude", data.get("cwd"))
-            found = row("claude", session, title, state, changed, self.subagents(session, now), info.get("model"))
+            found = row("claude", session, title, state, changed, self.subagents(session, now), info.get("model"),
+                        (info.get("used"), self.line(settings, info.get("id"), info.get("used"))))
             yield {**found, "process": pid} if str(data.get("entrypoint")).startswith("sdk") else found
 
 
@@ -221,13 +260,13 @@ def same_process(started, recorded):
 class Rollout:
     """One Codex session file, read forward as it grows."""
 
-    MARKS = (b'"task_started"', b'"task_complete"', b'"turn_aborted"', b'"turn_context"', b'"rate_limits"')
+    MARKS = (b'"task_started"', b'"task_complete"', b'"turn_aborted"', b'"turn_context"', b'"token_count"')
 
     def __init__(self, path):
         self.path = path
         self.offset = None
         self.meta = {}
-        self.turn = self.started = self.ended = self.active = self.week = self.model = None
+        self.turn = self.started = self.ended = self.active = self.week = self.model = self.context = None
         self.grown = self.failed = self.searched = False
 
     def update(self):
@@ -302,7 +341,13 @@ class Rollout:
                 self.started = stamp
             else:
                 self.ended = stamp
-        elif kind == "token_count" and isinstance(payload.get("rate_limits"), dict):
+        elif kind == "token_count":
+            used, window = inside(payload, "info", "last_token_usage", "total_tokens"), inside(payload, "info", "model_context_window")
+            if number(used) and number(window):
+                # What it calls the window is 95% of it, and it compacts at 90%.
+                self.context = used, window / 0.95 * 0.9
+            if not isinstance(payload.get("rate_limits"), dict):
+                return
             try:
                 found = codex_week(payload["rate_limits"])
             except (ValueError, TypeError, AttributeError):
@@ -318,7 +363,7 @@ class Codex:
         self.root = Path(os.getenv("CODEX_HOME") or Path.home() / ".codex")
         self.files = {}
         self.full_scan = 0
-        self.week = None
+        self.week = self.limit = None
 
     def present(self):
         return (self.root / "sessions").is_dir()
@@ -340,13 +385,21 @@ class Codex:
         except (sqlite3.Error, OSError, ValueError):
             return set()
 
+    def lower(self):
+        """A size at which the user wants conversations to be compacted earlier."""
+        try:
+            found = re.search(r"^\s*model_auto_compact_token_limit\s*=\s*(\d[\d_]*)", (self.root / "config.toml").read_text(encoding="utf-8"), re.M)
+        except (OSError, ValueError):
+            return None
+        return int(found[1].replace("_", "")) if found else None
+
     def scan(self, now):
         """Two days of files every time, two weeks and older resumed sessions now and then."""
         days, paths = 2, set()
         if now - self.full_scan > 30:
             self.full_scan, days = now, 14
             self.files = {p: f for p, f in self.files.items() if f.active and now - f.active < 14 * 86400}
-            paths = self.resumed(now)
+            paths, self.limit = self.resumed(now), self.lower()
         paths |= {p for p, f in self.files.items() if f.active and now - f.active < SILENT}
         for back in range(-1, days):
             day = date.fromtimestamp(now) - timedelta(days=back)
@@ -390,9 +443,10 @@ class Codex:
                 state, since = "done", item.ended
             else:
                 continue
-            title = transcript.codex_title(self.root, session)
+            title, model = transcript.codex_title(self.root, session), item.named()
+            used, line = item.context or (None, None)
             found = row("codex", session, title or untitled("Codex", item.meta.get("cwd")), state, since,
-                        in_order(subs.get(session, ())), item.named())
+                        in_order(subs.get(session, ())), model, (used, min(line, self.limit or line) if line else None))
             if source == "exec":
                 # The first turn begins a few seconds after the process, a resumed session is much older.
                 opened = seconds(item.meta.get("timestamp"))
@@ -400,8 +454,8 @@ class Codex:
             yield found
 
 
-def field(data, wanted):
-    """The first text or message with this number in a protobuf message, or b""."""
+def field(data, wanted, plain=False):
+    """The first text or message with this number in a protobuf message, or b"". With plain the first integer, or 0."""
     at = 0
 
     def varint():
@@ -419,16 +473,18 @@ def field(data, wanted):
         key = varint()
         if key & 7 == 2:
             size = varint()
-            if key >> 3 == wanted:
+            if key >> 3 == wanted and not plain:
                 return data[at:at + size]
             at += size
         elif key & 7 == 0:
-            varint()
+            value = varint()
+            if key >> 3 == wanted and plain:
+                return value
         elif key & 7 in (1, 5):
             at += 8 if key & 7 == 1 else 4
         else:
             break
-    return b""
+    return 0 if plain else b""
 
 
 class Antigravity:
@@ -441,12 +497,13 @@ class Antigravity:
 
     def __init__(self):
         self.files = Databases()
-        self.models = {}
+        self.last = {}
         self.asking = None
 
-    def model(self, path):
-        """The model of the last answer. Generations are protobuf: field 1 holds the request, and its field 19 the model."""
-        old = self.models.get(path, (None, None))
+    def answer(self, path):
+        """The model of the last answer, and how full the context was then. Generations are protobuf: field 1 holds
+        the request, and in it field 19 the model, 4 the tokens and 9 the limits."""
+        old = self.last.get(path, (None, None, None))
 
         def newest(database):
             last = database.execute("SELECT max(idx) FROM gen_metadata").fetchone()[0]
@@ -455,14 +512,18 @@ class Antigravity:
             # Some hold the whole conversation, so take the newest that is not huge.
             data = database.execute("SELECT data FROM (SELECT idx, data FROM gen_metadata ORDER BY idx DESC LIMIT 3) "
                                     "ORDER BY length(data) > 1000000, idx DESC LIMIT 1").fetchone()[0]
-            name = transcript.model_name(field(field(data, 1), 19).decode("utf-8", "replace"), effort=True)
-            return last, name or old[1]
+            request = field(data, 1)
+            name = transcript.model_name(field(request, 19).decode("utf-8", "replace"), effort=True)
+            # Those read anew and those from the cache.
+            used = sum(field(field(request, 4), kind, plain=True) for kind in (2, 5))
+            line = field(field(field(request, 9), 10), 4, plain=True)
+            return last, name or old[1], (used, line) if used else old[2]
 
         try:
-            old = self.models[path] = self.files.ask(path, "model", newest)
+            old = self.last[path] = self.files.ask(path, "answer", newest)
         except (sqlite3.Error, TypeError, AttributeError, IndexError):
             pass
-        return old[1]
+        return old[1:]
 
     def state(self, path, busy):
         steps = []
@@ -526,7 +587,7 @@ class Antigravity:
                 if parent:
                     log = path.parent / "conversations" / f"{session}.db"
                     if modified and now - modified < SILENT and (busy or now - modified < self.quiet(log)):
-                        subs.setdefault(parent, {})[session] = clean(title) or clean(agent) or "", self.model(log)
+                        subs.setdefault(parent, {})[session] = clean(title) or clean(agent) or "", self.answer(log)[0]
                     continue
                 if clean(session) and modified and (session not in found or modified > found[session][0]):
                     headless = "CLI" in str(source) or (session in found and found[session][3])
@@ -547,7 +608,7 @@ class Antigravity:
                 continue
             since = asked if state == "running" and asked and asked > now - 86400 * 7 else modified
             yield row("antigravity", session, title, state, since,
-                      in_order(subs.get(session, {}).values()), self.model(path))
+                      in_order(subs.get(session, {}).values()), *self.answer(path))
         if complete:
             self.asking = asking
 
@@ -584,8 +645,14 @@ def parsed(line):
 class Turn:
     """How far a Grok session is: started, ended (done), aborted by the user or stopped."""
 
+    # It compacts when this much of the window is used, unless the model has its own percentage.
+    LINE, context = 85, None
+
     def __init__(self, state=None, started=None, active=None):
         self.state, self.started, self.active = state, started, active
+
+    def filled(self, used, window, percent=None):
+        return used, window * (percent if number(percent) else self.LINE) / 100 if number(window) else None
 
 
 class Grok1(Turn):
@@ -594,15 +661,18 @@ class Grok1(Turn):
     # Tools that wait for an answer without asking for permission.
     QUESTIONS = ("ask_user_question", "exit_plan_mode")
 
-    def __init__(self, folder):
+    def __init__(self, folder, models):
         super().__init__()
-        self.folder, self.log = folder, Log(folder / "events.jsonl")
+        self.folder, self.log, self.models = folder, Log(folder / "events.jsonl"), models
         self.pending, self.asking = 0, False
 
     def update(self):
         self.summary = read_json(self.folder / "summary.json") or {}
         self.title = clean(self.summary.get("generated_title")) or clean(self.summary.get("session_summary"))
-        self.model = transcript.model_name(self.summary.get("current_model_id"))
+        model, size = self.summary.get("current_model_id"), read_json(self.folder / "signals.json") or {}
+        self.model = transcript.model_name(model)
+        percent = inside(self.models.read().get("models_cache"), "models", model, "info", "auto_compact_threshold_percent")
+        self.context = self.filled(size.get("contextTokensUsed"), size.get("contextWindowTokens"), percent)
         try:
             lines = self.log.lines()
         except OSError:
@@ -644,7 +714,8 @@ class Grok2(Turn):
 
     # These are over at once, unless they wait for approval.
     QUICK = ("Write", "StrReplace", "Delete", "EditNotebook", "SwitchMode", "CreatePlan")
-    MARKS = (b"nal.tool_call.", b"requesting shell approval", b"approval gate allowed", b"Turn terminal", b"Subagent model")
+    MARKS = (b"nal.tool_call.", b"requesting shell approval", b"approval gate allowed", b"Turn terminal", b"Subagent model",
+             b"client token ring")
 
     def __init__(self, folder, turns, pid):
         super().__init__()
@@ -678,6 +749,10 @@ class Grok2(Turn):
             self.approvals.pop(call, None)
         elif b"Subagent model" in line:
             self.models[data.get("toolId")] = transcript.model_name(data.get("modelId"))
+        elif b"client token ring" in line:
+            # Subagents write here, too.
+            if not self.subagents():
+                self.context = self.filled(data.get("usedTokens"), data.get("maxTokens"))
         elif b"requesting" in line:
             self.approvals[call] = self.log.at
         elif b"allowed" in line:
@@ -734,6 +809,7 @@ class Grok:
     def __init__(self):
         self.root = Path(os.getenv("GROK_HOME") or Path.home() / ".grok")
         self.turns = Turns(self.root / "logs/unified.jsonl")
+        self.models = Folder(self.root, "models_cache.json")
         self.sessions = {}
         self.pids = {}
 
@@ -751,7 +827,7 @@ class Grok:
             folder = next(self.root.glob(f"sessions/*/{session}"), None)
             if not folder:
                 return None
-            self.sessions[key] = Grok1(folder)
+            self.sessions[key] = Grok1(folder, self.models)
         self.sessions[key].update()
         return self.sessions[key]
 
@@ -794,7 +870,7 @@ class Grok:
             else:
                 state, since = "idle", found.active
             yield row("grok", session, found.title or untitled("Grok", data.get("cwd")), state, since,
-                      self.subagents(found, now), found.model)
+                      self.subagents(found, now), found.model, found.context)
 
 
 class Runs:
@@ -943,11 +1019,13 @@ class Live:
                 self.odd.setdefault(name, now)
             else:
                 self.odd.pop(name, None)
-        models = {r["id"].partition(":")[2]: r["model"] for r in rows if r.get("model")}
+        known = {r["id"].partition(":")[2]: r for r in rows if r["source"] != "run"}
         for r in rows:
-            # The session that does the work knows its model.
-            if model := models.get(r.pop("session", None)):
-                r.setdefault("model", model)
+            # The session that does the work knows these.
+            worker = known.get(r.pop("session", None), {})
+            for key in ("model", "context"):
+                if key in worker:
+                    r.setdefault(key, worker[key])
         rows = [r for r in rows if r["source"] == "run" or r["id"].partition(":")[2] not in self.runs.sessions]
         rows = self.nest(rows)
         order = ("waiting", "failed", "lost", "done", "stopped", "running")

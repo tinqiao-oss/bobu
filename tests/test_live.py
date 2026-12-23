@@ -545,6 +545,23 @@ class Grok2Sessions(LocalCase):
         self.tool("Task", "success", call="x")
         self.assertEqual(self.row(), ("running", 60, 1))
 
+    def test_context(self):
+        self.session()
+        self.turn(60)
+
+        def context(used):
+            self.daemon("[debug] @anysphere/agent: Setting token details for client token ring "
+                        + json.dumps({"modelName": "grok-4.7", "usedTokens": used, "maxTokens": 256000}))
+            with patch("bobu.proc.process_started_at", lambda pid: NOW - 100):
+                return next(self.reader.rows(NOW))["context"]
+
+        self.assertEqual(context(27590), {"used": 28000, "line": 218000})
+        # Its subagents write the same lines.
+        self.tool("Task")
+        self.assertEqual(context(5000)["used"], 28000)
+        self.tool("Task", "success")
+        self.assertEqual(context(31000)["used"], 31000)
+
     def test_unknown_formats(self):
         self.session()
         asked = self.host / "sessions/a/grok-last-active-at"
@@ -764,7 +781,7 @@ class Models(LocalCase):
 
         def model():
             reader.files.look_again()
-            return reader.model(path)
+            return reader.answer(path)[0]
 
         self.assertIsNone(model())
         for idx, name in enumerate(("gemini-4-neon", "claude-opus-5-5-high")):
@@ -783,7 +800,7 @@ class Models(LocalCase):
         for broken in (b"\x0a\xff", b"text", None):
             database.execute("INSERT INTO gen_metadata VALUES (9, ?)", (broken,))
             database.commit()
-            live.Antigravity().model(path)
+            live.Antigravity().answer(path)
         database.close()
 
     def test_a_reported_run_takes_it_from_its_session(self):
@@ -802,6 +819,118 @@ class Models(LocalCase):
             store.atomic_json(self.root / "runs/r.json", {"title": "Review", "pid": os.getpid(), "started": started + 1, "model": given})
             found, = live.Runs().rows(started + 5)
             self.assertEqual(found.get("model"), shown)
+
+
+class Context(LocalCase):
+    """How many tokens a conversation holds, and at how many it is compacted."""
+
+    def claude(self, *lines, settings=None, reader=None):
+        path = self.home / ".claude/projects/p/s.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+        store.atomic_json(self.home / ".claude/settings.json", settings or {})
+        store.atomic_json(self.home / ".claude/sessions/1.json", {
+            "pid": os.getpid(), "sessionId": "s", "status": "busy", "statusUpdatedAt": NOW * 1000})
+        return next((reader or live.Claude()).rows(NOW)).get("context")
+
+    @staticmethod
+    def answer(used, model="claude-opus-5-6", **extra):
+        usage = {"input_tokens": 2, "cache_read_input_tokens": used - 1502, "cache_creation_input_tokens": 1000, "output_tokens": 500,
+                 "service_tier": "standard"}
+        return {"type": "assistant", "message": {"model": model, "usage": usage}, **extra}
+
+    def test_claude(self):
+        compacted = {"type": "system", "subtype": "compact_boundary", "compactMetadata": {"preTokens": 366000, "postTokens": 31000}}
+        self.assertIsNone(self.claude({"type": "assistant", "message": {"model": "claude-opus-5-6"}}))
+        for lines, expected in (
+                ([self.answer(9000), self.answer(216400)], 216000),
+                ([self.answer(216400), self.answer(9000, isSidechain=True), self.answer(9000, "<synthetic>")], 216000),
+                ([self.answer(366000), compacted], 31000),
+                ([compacted, self.answer(45000)], 45000)):
+            self.assertEqual(self.claude(*lines), {"used": expected, "line": 367000})
+        # Pushed out of the tail by one huge record.
+        reader = live.Claude()
+        self.claude(self.answer(50000), reader=reader)
+        self.assertEqual(self.claude({"type": "user", "message": {"content": "x" * 300_000}}, reader=reader)["used"], 50000)
+
+    def test_where_claude_compacts(self):
+        for model, used, settings, line in (
+                ("claude-haiku-5-5-20260901", 50000, {}, 367000),
+                ("claude-opus-4-6", 50000, {}, 167000),
+                ("claude-opus-4-6", 250000, {}, 967000),
+                # Resumed when it was already longer.
+                ("claude-opus-5-6", 450000, {}, 967000),
+                ("claude-opus-5-6", 50000, {"autoCompactWindow": 200000}, 167000),
+                ("claude-opus-5-6", 50000, {"autoCompactWindow": 200000, "modelSettings": {"claude-opus-5-6": {"autoCompactWindow": 1000000}}}, 967000),
+                ("claude-opus-5-6", 50000, {"autoCompactWindow": 200000, "env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "500k"}}, 467000),
+                ("claude-opus-4-6", 50000, {"autoCompactWindow": 500000}, 167000),
+                ("claude-opus-5-6", 50000, {"autoCompactEnabled": False}, None),
+                ("claude-opus-5-6", 50000, {"env": {"DISABLE_AUTO_COMPACT": "1"}}, None),
+                ("claude-opus-5-6", 50000, {"env": [], "modelSettings": 1, "autoCompactWindow": "auto"}, 367000),
+                ("deepseek-v4-pro", 50000, {}, None)):
+            with self.subTest(model=model, used=used, settings=settings):
+                self.assertEqual(self.claude(self.answer(used, model), settings=settings), {"used": used, **({"line": line} if line else {})})
+
+    def test_codex(self):
+        folder = self.home / time.strftime(".codex/sessions/%Y/%m/%d", time.localtime(NOW))
+        folder.mkdir(parents=True)
+
+        def context(*sizes):
+            lines = [{"type": "session_meta", "payload": {"id": "x", "source": "vscode"}},
+                     {"timestamp": iso(NOW - 9), "type": "event_msg", "payload": {"type": "task_started"}}]
+            lines += [{"timestamp": iso(NOW - 8), "type": "event_msg", "payload": {"type": "token_count", "rate_limits": None, "info": info}}
+                      for info in sizes]
+            (folder / "rollout-1.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+            return next(live.Codex().rows(NOW)).get("context")
+
+        info = {"total_token_usage": {"total_tokens": 900000}, "last_token_usage": {"total_tokens": 121400}, "model_context_window": 258400}
+        self.assertIsNone(context())
+        self.assertEqual(context(info, None), {"used": 121000, "line": 245000})
+        (self.home / ".codex/config.toml").write_text('model = "x"\nmodel_auto_compact_token_limit = 200_000\n', encoding="utf-8")
+        self.assertEqual(context(info), {"used": 121000, "line": 200000})
+
+    def test_antigravity(self):
+        def number(key, value):
+            return varint(key << 3) + varint(value)
+
+        def part(key, data):
+            return varint(key << 3 | 2) + varint(len(data)) + data
+
+        def varint(value):
+            return bytes([value & 127 | 128]) + varint(value >> 7) if value > 127 else bytes([value])
+
+        path = self.home / "a.db"
+        database = sqlite3.connect(path)
+        database.execute("CREATE TABLE gen_metadata (idx, data)")
+        reader = live.Antigravity()
+        usage, limits = number(2, 3321) + number(3, 90) + number(5, 160347), part(10, number(1, 9) + number(4, 512000))
+        for idx, request in enumerate((part(4, usage) + part(9, limits), b"", part(4, usage))):
+            database.execute("INSERT INTO gen_metadata VALUES (?, ?)", (idx, part(1, request)))
+            database.commit()
+            reader.files.look_again()
+            # An answer without numbers changes nothing.
+            self.assertEqual(reader.answer(path)[1], (163668, 512000 if idx < 2 else 0))
+        database.close()
+        self.assertEqual(live.row("antigravity", "x", "", "running", NOW, (), None, (163668, 0))["context"], {"used": 164000})
+
+    def test_grok_1(self):
+        folder = self.home / ".grok/sessions/w/a"
+        store.atomic_json(folder / "summary.json", {"current_model_id": "grok-4.7"})
+        store.atomic_json(folder / "signals.json", {"contextTokensUsed": 64000, "contextWindowTokens": 256000})
+        models = self.home / ".grok/models_cache.json"
+        for known, line in (({}, 217600), ({"models": {"grok-4.7": {"info": {"auto_compact_threshold_percent": 80}}}}, 204800)):
+            store.atomic_json(models, known)
+            self.assertEqual(live.Grok().session("a").context, (64000, line))
+
+    def test_a_reported_run_takes_it_from_its_session(self):
+        reader = live.Live()
+        started = proc.process_started_at(os.getpid())
+        store.atomic_json(self.root / "runs/r.json", {"title": "Review", "pid": os.getpid(), "started": started + 1, "session": "x"})
+        work = live.row("codex", "x", "", "running", NOW, context=(121400, 450000))
+        reader.sources = [reader.runs, type("Fake", (), {"rows": lambda self, now: [dict(work)]})()]
+        with patch("bobu.proc.ancestors", return_value=[]):
+            found, = reader.rows(started + 5)
+        self.assertEqual((found["id"], found["context"]), ("run:r", {"used": 121000, "line": 450000}))
 
 
 class UnknownFormats(LocalCase):

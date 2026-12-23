@@ -10,6 +10,7 @@ A small island on the Windows desktop. It shows which coding agent is waiting fo
 
 - **Claude Code, OpenAI Codex, Google Antigravity and Grok Build** in one place, with their subagents.
 - **Will the week last?** The tick on each quota is the time left until it resets. Green beyond it is spare. Yellow before it was used up too fast.
+- **Is the conversation getting long?** Each task shows how many tokens it holds. When its ring is full, the agent compacts the conversation.
 - **Keeps to itself.** It installs no hooks, changes no agent configuration, reads no credentials and sends nothing anywhere.
 - **Light.** While it is closed nothing moves, except that a logo springs up once when its agent begins. Four styles, dark and light, English and Chinese.
 
@@ -49,7 +50,7 @@ bobu status
 ```json
 {"agents": ["claude", "codex"],
  "rows": [{"id": "claude:…", "source": "claude", "title": "Fix the build", "state": "running", "since": 1800000000,
-           "model": "Opus 5.6"}],
+           "model": "Opus 5.6", "context": {"used": 216000, "line": 367000}}],
  "quota": {"claude": {"left": 87.5, "resets": 1800400000, "at": 1799999940}},
  "unreadable": {"state": [], "quota": []}}
 ```
@@ -57,6 +58,8 @@ bobu status
 `agents` lists those that were ever used on this computer.
 
 A state is `running`, `waiting`, `done` or `stopped`, or for [reported runs](#report-your-own-runs) `running`, `failed` or `lost`. Finished and failed ones are listed for ten minutes, an unanswered question in Antigravity for up to a day.
+
+`context` is how many tokens the conversation held after the last answer, in thousands, and at how many the agent compacts it. The `line` is missing where it is not known, as for other models in Claude Code.
 
 A row with running subagents lists them as `subs`, each with a `source` and a `title`. Both a row and a subagent carry a `model` when it is known: the one of the last answer or the one chosen for the session. A reported run is listed there too, and so are Codex and Claude Code when another agent starts them as a command (`codex exec`, `claude -p`). The session that started them is found through their parent processes. Antigravity and Codex serve several conversations from one process, so there it goes to the one that was active last. Finished subagents disappear.
 
@@ -66,6 +69,17 @@ A row with running subagents lists them as `subs`, each with a `source` and a `t
 - Codex: turn starts and ends and the weekly limit, from session files. Its index of sessions tells which older ones were resumed. They do not record approval prompts, so a waiting turn still shows as running.
 - Antigravity: last activity and whether something still runs, from its conversation index, and the status of the last steps, from the conversation's own database. A conversation that ended without a complete reply, for example because it was cancelled or failed, shows as stopped.
 - Grok: the open sessions, from `~/.grok/active_sessions.json`. Grok 1 writes each turn, approval and question to the session's `events.jsonl`. For Grok 2, turns come from `~/.grok/logs/unified.jsonl`, and approvals and questions from the log of its background service; writing a file for over three seconds counts as waiting for approval. An MCP tool that waits for approval there still shows as running. Runs with `-p` are left out.
+
+How full the context is comes from the same files:
+
+| | Used | Compacted at |
+|---|---|---|
+| Claude Code | the last answer in the transcript | by [the rules in its documentation](https://code.claude.com/docs/en/model-config#set-the-auto-compact-window): 367,000 for current models unless you change it. Only your own `settings.json` and environment are looked at, not those of a project or the command line. |
+| Codex | the session file | 90% of the window, or `model_auto_compact_token_limit` in `config.toml` |
+| Antigravity | the conversation's own database | the limit written there |
+| Grok | `signals.json` of the session, for Grok 2 the log of its background service | 85% of the window, or what `models_cache.json` says (Grok 1) |
+
+Agents may also compact earlier, for example a conversation that was left alone for long.
 
 None of these formats is documented, so an update to a tool may break them. `unreadable` then names the tools whose `state` files have looked unfamiliar for a minute, or whose last `quota` answer could not be understood (for two weeks at most: the account may have changed to one without a weekly limit). A value that keeps its form but changes its meaning goes unnoticed. The `at` of a quota is when it was read.
 
@@ -96,7 +110,7 @@ Start each command with an absolute path to an executable. On Windows, use an ex
 
 ## Privacy
 
-Bobu never reads credentials and sends nothing anywhere itself. It reads the files above, conversations included, and takes from them only titles (the name of the folder where there is none), what subagents were started for, models, times, states and quotas. To find out who started a command, it looks at the names, start times and parents of running processes. A title can reveal what a task is about.
+Bobu never reads credentials and sends nothing anywhere itself. It reads the files above, conversations included, and takes from them only titles (the name of the folder where there is none), what subagents were started for, models, times, states, quotas and the size of the context. To find out who started a command, it looks at the names, start times and parents of running processes. A title can reveal what a task is about.
 
 Its folder holds the last quotas and when they were asked for, the optional `config.json` and the run files that other programs put there. It is `%LOCALAPPDATA%\bobu` on Windows, `~/Library/Application Support/bobu` on macOS and `~/.local/state/bobu` (or in `XDG_STATE_HOME`) on Linux. Set `BOBU_HOME` to move this.
 

@@ -41,6 +41,8 @@ an agent's state or quota can no longer be read, usually because an update chang
     such as `Review · GPT`; without one it appears only in the open panel.
 - In the open panel, the logos of running tasks move. It names the model of each task, and of its subagents while there is a free line. Otherwise it only counts them.
   It leaves out what the logo says already: `6.3 Astra`, `Neon`.
+- The ring and number next to a task (`216k`) are the tokens its conversation holds. When the ring is full, the agent compacts the conversation; from 85% on it is yellow.
+  For the task that finished or waits for you, a bar also names that limit: `341k ▬ 367k`. Without a ring the limit is not known, as with models of others in Claude Code.
 - It hides from full-screen windows and does not open while a mouse button is held.
 - An agent that was never used on this computer is left out, unless none was.
 

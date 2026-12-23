@@ -10,6 +10,7 @@ Windows 桌面上的一个小窗，一眼看清哪个编程智能体在等你、
 
 - **四家放在一起看**：Claude Code、OpenAI Codex、Google Antigravity 和 Grok Build，连同它们的子智能体。
 - **这周够不够用**：每条额度上的刻度，是离重置还剩多少时间。超出刻度的绿色是富余，刻度前面的黄色是用快了的部分。
+- **对话有多长了**：每个任务都写着用了多少上下文，圆环满了就会自动压缩。
 - **不打扰，也不外传**：不装钩子，不改这些工具的配置，不读登录凭据，不向外发送任何数据。
 - **很轻**：收起时不动，只有某家开始跑时图标弹一下。有四种风格，深色浅色都有，支持中文和英文。
 
@@ -49,7 +50,7 @@ bobu status
 ```json
 {"agents": ["claude", "codex"],
  "rows": [{"id": "claude:…", "source": "claude", "title": "修复构建", "state": "running", "since": 1800000000,
-           "model": "Opus 5.6"}],
+           "model": "Opus 5.6", "context": {"used": 216000, "line": 367000}}],
  "quota": {"claude": {"left": 87.5, "resets": 1800400000, "at": 1799999940}},
  "unreadable": {"state": [], "quota": []}}
 ```
@@ -57,6 +58,8 @@ bobu status
 `agents` 是这台电脑上用过的智能体。
 
 `state` 有四种：`running` 在跑，`waiting` 在等你，`done` 刚做完（保留十分钟），`stopped` 停下了。[自己上报的任务](#上报自己的任务)另有 `failed` 失败和 `lost` 中途断了，同样保留十分钟。Antigravity 里没回答的提问最多保留一天。
+
+`context` 是上下文的大小，取整到千：`used` 是最近一次回答后用了多少，`line` 是到多少会压缩。不知道会在哪里压缩时没有 `line`，比如 Claude Code 接了别家模型。
 
 有子智能体在跑的一行会用 `subs` 列出它们，各有 `source` 和 `title`。知道型号时，任务和子智能体都带 `model`：最近一次回答用的，或会话选定的。上报的任务也列在启动它的会话下面；别的智能体用命令启动的 Codex 和 Claude Code（`codex exec`、`claude -p`）也一样。是谁启动的，靠父进程查出来。Antigravity 和 Codex 用一个进程服务多个对话，这时算给最近活动的那个。做完的子智能体直接消失。
 
@@ -66,6 +69,17 @@ bobu status
 - Codex：从会话记录读取任务的开始与结束，以及周额度，再从它自己的会话索引找出接着聊的旧会话。它不记录是否在等待批准，等待时仍显示为在跑。
 - Antigravity：从会话索引读取最后活动时间和是否还有东西在跑，从对话自己的数据库读取最后几步的状态。没有给出完整回复就结束的，比如被取消或出错，显示为停下。
 - Grok：从 `~/.grok/active_sessions.json` 读取打开着的会话，Grok 1 的每一轮开始与结束、等待批准和向你提问，从会话的 `events.jsonl` 读取。Grok 2 的每一轮从 `~/.grok/logs/unified.jsonl` 读取，等待批准和提问从它后台服务的日志读取，写文件超过三秒就算在等批准；MCP 工具在等批准时仍显示为在跑。用 `-p` 运行的不显示。
+
+上下文用了多少，也是从这些文件里读的：
+
+| | 用了多少 | 到多少压缩 |
+|---|---|---|
+| Claude Code | 对话记录里最后一次回答 | 按[官方文档的规则](https://code.claude.com/docs/en/model-config#set-the-auto-compact-window)算，没改过设置的话，现在的型号是 36.7 万。只看你自己的 `settings.json` 和环境变量，不看项目里的设置和启动参数。 |
+| Codex | 会话记录 | 窗口的 90%，或 `config.toml` 里的 `model_auto_compact_token_limit` |
+| Antigravity | 对话自己的数据库 | 数据库里写着的上限 |
+| Grok | 会话的 `signals.json`；Grok 2 是后台服务的日志 | 窗口的 85%，Grok 1 以 `models_cache.json` 里写的为准 |
+
+它们有时也会提前压缩，比如对话放着很久没动的时候。
 
 这些记录的格式都没有官方文档，工具升级后可能失效。读不懂时会写进 `unreadable`：`state` 是状态文件连续一分钟对不上的工具，`quota` 是最近一次额度答复认不出的工具（最多报两周，因为账号可能换成了没有周额度的）。格式没变、只是意思变了的，发现不了。额度里的 `at` 是读到它的时间。
 
@@ -96,7 +110,7 @@ Codex 通过 `codex app-server` 查询，Antigravity 用 `agy usage --json`，Gr
 
 ## 隐私
 
-Bobu 不读取任何凭据，自己也不向外发送数据。它会读上面说的那些文件，包括对话记录，但只取标题（没有标题时用文件夹名）、子智能体的任务说明、型号、时间、状态和额度。为了查出命令是谁启动的，它会看正在运行的进程的名字、启动时间和父进程。标题可能透露任务主题。
+Bobu 不读取任何凭据，自己也不向外发送数据。它会读上面说的那些文件，包括对话记录，但只取标题（没有标题时用文件夹名）、子智能体的任务说明、型号、时间、状态、额度和上下文的大小。为了查出命令是谁启动的，它会看正在运行的进程的名字、启动时间和父进程。标题可能透露任务主题。
 
 本地目录里保存最近一次的额度和查询时间、可选的 `config.json`，以及其他程序放进来的任务文件。位置是 Windows 的 `%LOCALAPPDATA%\bobu`、macOS 的 `~/Library/Application Support/bobu` 和 Linux 的 `~/.local/state/bobu`（或 `XDG_STATE_HOME` 里），可用 `BOBU_HOME` 更改。
 

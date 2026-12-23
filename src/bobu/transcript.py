@@ -1,4 +1,4 @@
-"""Read titles, models and whether Claude was interrupted from the agents' own files.
+"""Read titles, models, sizes and whether Claude was interrupted from the agents' own files.
 
 The formats are undocumented, so anything unexpected yields nothing.
 """
@@ -42,6 +42,19 @@ def _tail(path, limit):
             yield row
 
 
+def inside(data, *keys):
+    """The value behind these keys, or None where the data looks different."""
+    for key in keys:
+        data = data.get(key) if isinstance(data, dict) else None
+    return data
+
+
+def _used(usage):
+    """How full the context is after an answer: all that was read, from the cache or not, and the answer."""
+    parts = (usage.get(key) for key in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"))
+    return sum(part for part in parts if type(part) is int)
+
+
 def _claude(path):
     info, named = {}, False
     for row in _tail(path, 256 * 1024):
@@ -50,10 +63,16 @@ def _claude(path):
             info["title"], named = clean(row["customTitle"]), True
         elif kind == "ai-title" and not named and clean(row.get("aiTitle")):
             info["title"] = clean(row["aiTitle"])
+        elif kind == "system" and row.get("subtype") == "compact_boundary":
+            info["used"] = inside(row, "compactMetadata", "postTokens")
         elif kind in ("user", "assistant"):
             message = row.get("message")
             if kind == "assistant" and isinstance(message, dict) and (model := model_name(message.get("model"))):
                 info["submodel" if row.get("isSidechain") else "model"] = model
+                if not row.get("isSidechain"):
+                    info["id"] = message["model"]
+                    if isinstance(message.get("usage"), dict):
+                        info["used"] = _used(message["usage"])
             if row.get("isSidechain"):
                 continue
             content = message.get("content") if isinstance(message, dict) else None
@@ -76,7 +95,7 @@ def _cached(reader, path):
         if not old or old[0] != stamp:
             value = reader(path)
             # A single huge record can push them out of the tail.
-            for key in ("title", "model", "submodel"):
+            for key in ("title", "model", "submodel", "id", "used"):
                 if old and key in old[1]:
                     value.setdefault(key, old[1][key])
             if len(_CACHE) > 500:
@@ -88,7 +107,8 @@ def _cached(reader, path):
 
 
 def claude(path):
-    """Any of title, model, submodel (of a subagent) and interrupted for one Claude Code transcript."""
+    """Any of title, model and its id, submodel (of a subagent), used (tokens in the context) and interrupted
+    for one Claude Code transcript."""
     return _cached(_claude, Path(path))
 
 
