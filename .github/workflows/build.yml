@@ -1,5 +1,8 @@
 name: Build
 
+# A push to main only runs the Python tests on Linux and Windows. macOS and the installer
+# cost most of the paid minutes of a private repository: they wait for a tag, a pull
+# request or a run by hand (gh workflow run Build).
 on:
   push:
     branches: [main]
@@ -23,7 +26,6 @@ jobs:
         include:
           - { os: ubuntu-latest, python: "3.10" }
           - { os: windows-latest, python: "3.14" }
-          - { os: macos-latest, python: "3.13" }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,7 +37,21 @@ jobs:
       - run: python -m pip install pytest .
       - run: python -m pytest -q -rs
 
+  macos:
+    if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/')
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: python -m pip install pytest .
+      - run: python -m pytest -q -rs
+
   windows:
+    if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,7 +79,7 @@ jobs:
   # Only prepares the release. Somebody has a look and publishes it.
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [python, windows]
+    needs: [python, macos, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
