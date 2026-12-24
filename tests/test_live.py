@@ -258,6 +258,40 @@ class AntigravitySessions(LocalCase):
         self.assertEqual(rows, {"run": ("Title", "running", 80), "long": ("Audit", "running", 800),
                                 "quiet": ("Antigravity · site", "stopped", 90)})
 
+    def test_an_older_conversation_that_goes_on(self):
+        """It is marked as busy at once, but its times stay as they were until later."""
+        self.add("antigravity", ("old", "Old", "", 50000, 50100), ("killed", "Killed", "", 50000, 50100, "", 1),
+                 ("child", "", "", 50000, 50100, "old"))
+        self.add("antigravity-cli", ("other", "Other", "", 50000, 50100, "", 1))
+        index = self.home / ".gemini/antigravity/conversation_summaries.db"
+        reader = live.Antigravity()
+        rows = lambda age: {r["id"][12:]: (r["state"], r["since"] - NOW, len(r.get("subs", ()))) for r in reader.rows(NOW + age)}
+
+        def write(change):
+            database = sqlite3.connect(index)
+            database.execute(f"UPDATE conversation_summaries SET {change}")
+            database.commit()
+            database.close()
+
+        self.assertEqual(rows(0), {})
+        write("not_fully_idle = 1 WHERE conversation_id IN ('old', 'child')")
+        self.assertEqual(rows(1), {"old": ("running", 1, 1)})
+        # A round in which the file could not be read does not make the others look new.
+        with patch.object(reader.files, "ask", side_effect=sqlite3.OperationalError("database is locked")):
+            self.assertEqual(rows(12), {})
+        self.assertEqual(rows(30), {"old": ("running", 1, 1)})
+        write(f"last_modified_time = '{iso(NOW + 17)[:10]} {iso(NOW + 17)[11:19]}.1+00:00', "
+              f"last_user_input_time = '{iso(NOW)[:10]} {iso(NOW)[11:19]}.5+00:00' WHERE conversation_id = 'old'")
+        self.assertEqual(rows(31), {"old": ("running", 0, 1)})
+        write("not_fully_idle = 0 WHERE conversation_id IN ('old', 'child')")
+        self.steps("old", (15, 3))
+        self.assertEqual(rows(60), {"old": ("done", 17, 0)})
+        # One that dies right after it went on.
+        write("not_fully_idle = 1, parent_conversation_id = '', last_modified_time = '0001-01-01 00:00:00+00:00' "
+              "WHERE conversation_id = 'child'")
+        self.assertEqual(rows(1000), {"child": ("running", 1000, 0)})
+        self.assertEqual(rows(1000 + live.SILENT), {})
+        self.assertFalse(reader.odd)
 
     def test_a_question_stays_until_it_is_answered(self):
         self.add("antigravity", ("asks", "Old question", "", 4000, 4100), ("works", "Silent", "", 4000, 4100, "", 1),

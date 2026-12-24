@@ -503,12 +503,13 @@ class Antigravity:
     STATUSES = range(13)
     name, odd = "antigravity", False
     QUERY = ("SELECT conversation_id, title, workspace_uris, source, last_modified_time, last_user_input_time, not_fully_idle, "
-             "parent_conversation_id, agent_name FROM conversation_summaries WHERE last_modified_time > ?")
+             "parent_conversation_id, agent_name FROM conversation_summaries WHERE last_modified_time > ? OR not_fully_idle")
 
     def __init__(self):
         self.files = Databases()
         self.last = {}
         self.asking = None
+        self.busy = {}
 
     def answer(self, path):
         """The model of the last answer, and how full the context was then. Generations are protobuf: field 1 holds
@@ -587,11 +588,18 @@ class Antigravity:
                 self.missing(error)
                 complete = False
                 continue
+            # When each became busy, or 0 if it was from the start: a program that was killed leaves that behind.
+            before = self.busy.get(path)
+            self.busy[path] = {item[0]: 0 if before is None else before.get(item[0], now) for item in items if item[6]}
             for session, title, cwd, source, modified, asked, busy, parent, agent in items:
-                if str(modified) <= since:
+                began = self.busy[path].get(session, 0)
+                if str(modified) <= since and now - began >= SILENT:
                     continue
                 # Go writes nanoseconds, which datetime rejects before Python 3.11.
                 modified, asked = (seconds(f"{str(v)[:19]}+00:00") for v in (modified, asked))
+                # An older conversation that goes on is busy at once, but keeps its old times for a while.
+                if began - (modified or 0) > 2:
+                    modified = asked = began
                 if not modified:
                     self.odd = True
                 if parent:
