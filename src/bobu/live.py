@@ -159,6 +159,7 @@ class Claude:
         self.settings = Folder(self.root, "settings.json", self.needed)
         self.paths = {}
         self.pids = {}
+        self.callers = {}
         self.finished = {}
 
     def present(self):
@@ -219,19 +220,29 @@ class Claude:
             window, wide = 1_000_000, True
         return min(window, 1_000_000 if wide else 200_000) - self.FREE
 
+    def open(self):
+        """The sessions with a living process, and whether each was started as a command. Its entry tells, but one that
+        another session started with its own environment looks like that one."""
+        own, before, found, self.callers = os.path.normcase(state_dir()), self.callers, [], {}
+        for data in self.sessions.read().values():
+            pid = data.get("pid")
+            started = proc.process_started_at(pid)
+            if (started is not None and same_process(started, data.get("procStart"))
+                    and os.path.normcase(str(data.get("cwd"))) != own):
+                key = pid, started
+                self.callers[key] = before[key] if key in before else {caller for caller, _ in proc.ancestors(pid)}
+                found.append((data, self.callers[key]))
+        pids = {pid for pid, _ in self.callers}
+        return [(data, str(data.get("entrypoint")).startswith("sdk") or not pids.isdisjoint(callers)) for data, callers in found]
+
     def rows(self, now):
-        own = os.path.normcase(state_dir())
         self.pids, self.odd = {}, False
         settings = self.settings.read().get("settings") or self.needed({})
-        for data in self.sessions.read().values():
+        for data, scripted in self.open():
             session, status = clean(data.get("sessionId")), data.get("status")
             pid, changed = data.get("pid"), data.get("statusUpdatedAt")
-            started = proc.process_started_at(pid)
-            if (started is None or not same_process(started, data.get("procStart"))
-                    or os.path.normcase(str(data.get("cwd"))) == own):
-                continue
             # Scripted sessions may have no status.
-            if (not str(data.get("entrypoint")).startswith("sdk")
+            if (not scripted
                     and not (session and status in ("busy", "waiting", "idle") and type(changed) in (int, float))):
                 self.odd = True
             if not session or not session.replace("-", "").isalnum() or type(changed) not in (int, float):
@@ -257,7 +268,7 @@ class Claude:
             title = info.get("title") or clean(data.get("name")) or untitled("Claude", data.get("cwd"))
             found = row("claude", session, title, state, changed, self.subagents(session, now), info.get("model"),
                         (info.get("used"), self.line(settings, info.get("id"), info.get("used"))))
-            yield {**found, "process": pid} if str(data.get("entrypoint")).startswith("sdk") else found
+            yield {**found, "process": pid} if scripted else found
 
 
 def same_process(started, recorded):
@@ -567,6 +578,25 @@ class Antigravity:
     def present(self):
         return bool(self.indexes())
 
+    def copied(self, path, session):
+        """The app and the command line tool list the conversations of each other, too, but there not whether they
+        still run. The conversation itself is only in the folder of the one it belongs to."""
+        holds = lambda folder: (folder / "conversations" / f"{session}.db").is_file()
+        return not holds(path.parent) and any(holds(other.parent) for other in self.indexes() if other != path)
+
+    @staticmethod
+    def killed(folder, session):
+        """A command line tool that was killed leaves its conversation marked as busy. While it lives it locks a file,
+        which only Windows tells to those who read it."""
+        if os.name != "nt" or folder.name != "antigravity-cli":
+            return False
+        try:
+            with open_shared(folder / "presence" / f"{session}.lock", 0) as stream:
+                stream.read(1)
+            return True
+        except OSError:
+            return False
+
     def missing(self, error):
         # Not when it is only busy.
         if "no such" in str(error):
@@ -575,7 +605,7 @@ class Antigravity:
     def rows(self, now):
         self.odd = False
         self.files.look_again()
-        found, subs, asking, complete = {}, {}, set(), True
+        found, subs, headless, asking, complete = {}, {}, set(), set(), True
         # A question may be old. Look back once at the start, and from then on only while one is open.
         far = self.asking is None or bool(self.asking)
         since = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(now - (ASKED_FOR if far else SILENT)))
@@ -592,9 +622,12 @@ class Antigravity:
             before = self.busy.get(path)
             self.busy[path] = {item[0]: 0 if before is None else before.get(item[0], now) for item in items if item[6]}
             for session, title, cwd, source, modified, asked, busy, parent, agent in items:
+                if "CLI" in str(source):
+                    headless.add(session)
                 began = self.busy[path].get(session, 0)
-                if str(modified) <= since and now - began >= SILENT:
+                if str(modified) <= since and now - began >= SILENT or self.copied(path, session):
                     continue
+                busy = busy and not self.killed(path.parent, session)
                 # Go writes nanoseconds, which datetime rejects before Python 3.11.
                 modified, asked = (seconds(f"{str(v)[:19]}+00:00") for v in (modified, asked))
                 # An older conversation that goes on is busy at once, but keeps its old times for a while.
@@ -608,10 +641,9 @@ class Antigravity:
                         subs.setdefault(parent, {})[session] = clean(title) or clean(agent) or "", self.answer(log)[0]
                     continue
                 if clean(session) and modified and (session not in found or modified > found[session][0]):
-                    headless = "CLI" in str(source) or (session in found and found[session][3])
-                    found[session] = modified, asked, clean(title) or untitled("Antigravity", str(cwd).strip('[]"')), headless, busy, path.parent
-        for session, (modified, asked, title, headless, busy, folder) in found.items():
-            if not busy and headless:
+                    found[session] = modified, asked, clean(title) or untitled("Antigravity", str(cwd).strip('[]"')), busy, path.parent
+        for session, (modified, asked, title, busy, folder) in found.items():
+            if not busy and session in headless:
                 continue
             path = folder / "conversations" / f"{session}.db"
             if now - modified >= SILENT and self.asking is not None and session not in self.asking:
@@ -625,8 +657,9 @@ class Antigravity:
             if state == "waiting" and now - modified >= SILENT and not proc.any_named(("antigravity", "agy")):
                 continue
             since = asked if state == "running" and asked and asked > now - 86400 * 7 else modified
-            yield row("antigravity", session, title, state, since,
-                      in_order(subs.get(session, {}).values()), *self.answer(path))
+            one = row("antigravity", session, title, state, since, in_order(subs.get(session, {}).values()), *self.answer(path))
+            # The app runs all of its conversations in one process, the command line tool begins one for each.
+            yield {**one, "process": ("agy", since)} if state == "running" and folder.name == "antigravity-cli" else one
         if complete:
             self.asking = asking
 

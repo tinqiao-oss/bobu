@@ -61,7 +61,7 @@ bobu status
 
 `context` 是上下文的大小，取整到千：`used` 是最近一次回答后用了多少，`line` 是到多少会压缩。不知道会在哪里压缩时没有 `line`，比如 Claude Code 接了别家模型。
 
-有子智能体在跑的一行会用 `subs` 列出它们，各有 `source` 和 `title`。知道型号时，任务和子智能体都带 `model`：最近一次回答用的，或会话选定的。上报的任务也列在启动它的会话下面；别的智能体用命令启动的 Codex 和 Claude Code（`codex exec`、`claude -p`）也一样。是谁启动的，靠父进程查出来。Antigravity 和 Codex 用一个进程服务多个对话，这时算给最近活动的那个。做完的子智能体直接消失。
+有子智能体在跑的一行会用 `subs` 列出它们，各有 `source` 和 `title`。知道型号时，任务和子智能体都带 `model`：最近一次回答用的，或会话选定的。上报的任务也列在启动它的会话下面；别的智能体用命令启动的 Codex、Claude Code 和 Antigravity（`codex exec`、`claude -p`、`agy -p`）也一样。是谁启动的，靠父进程查出来。脚本给 Codex 单独设了 `CODEX_HOME` 时看不到，可以由脚本[自己上报](#上报自己的任务)。Antigravity 和 Codex 用一个进程服务多个对话，这时算给最近活动的那个。做完的子智能体直接消失。
 
 ## 状态从哪来
 

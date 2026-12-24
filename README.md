@@ -61,7 +61,7 @@ A state is `running`, `waiting`, `done` or `stopped`, or for [reported runs](#re
 
 `context` is how many tokens the conversation held after the last answer, in thousands, and at how many the agent compacts it. The `line` is missing where it is not known, as for other models in Claude Code.
 
-A row with running subagents lists them as `subs`, each with a `source` and a `title`. Both a row and a subagent carry a `model` when it is known: the one of the last answer or the one chosen for the session. A reported run is listed there too, and so are Codex and Claude Code when another agent starts them as a command (`codex exec`, `claude -p`). The session that started them is found through their parent processes. Antigravity and Codex serve several conversations from one process, so there it goes to the one that was active last. Finished subagents disappear.
+A row with running subagents lists them as `subs`, each with a `source` and a `title`. Both a row and a subagent carry a `model` when it is known: the one of the last answer or the one chosen for the session. A reported run is listed there too, and so are Codex, Claude Code and Antigravity when another agent starts them as a command (`codex exec`, `claude -p`, `agy -p`). The session that started them is found through their parent processes. A Codex that a script gave its own `CODEX_HOME` is not seen, but that script can [report the run](#report-your-own-runs). Antigravity and Codex serve several conversations from one process, so there it goes to the one that was active last. Finished subagents disappear.
 
 ## Where the state comes from
 

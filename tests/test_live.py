@@ -82,6 +82,19 @@ class ClaudeSessions(LocalCase):
             self.session("same", "busy", procStart=str(ticks))
         self.assertEqual(set(self.rows()), {"same"} if os.name == "nt" else set())
 
+    def test_a_command_with_the_environment_of_another_session(self):
+        """It then calls itself what that session is, such as claude-vscode."""
+        for sid, pid, kind in (("a", 7, "claude-vscode"), ("p", 22, "claude-vscode"), ("sdk", 23, "sdk-cli"), ("ide", 24, "claude-vscode")):
+            self.session(sid, "busy", pid=pid, entrypoint=kind)
+        above = {7: [(5, "code.exe")], 22: [(9, "bash.exe"), (7, "claude.exe")], 23: [], 24: [(6, "antigravity.exe")]}
+        reader = live.Claude()
+        with patch.object(live.proc, "process_started_at", lambda pid: NOW - 99), \
+                patch.object(live.proc, "ancestors", side_effect=above.get) as asked:
+            for _ in range(2):
+                self.assertEqual({r["id"][7:]: r.get("process") for r in reader.rows(NOW)}, {"a": None, "p": 22, "sdk": 23, "ide": None})
+            # Each is only looked up once, also one that nothing is known about.
+            self.assertEqual(asked.call_count, 4)
+
     def test_transcript_title_and_interruption(self):
         folder = self.home / ".claude/projects/p"
         folder.mkdir(parents=True)
@@ -226,8 +239,8 @@ class AntigravitySessions(LocalCase):
         database.commit()
         database.close()
 
-    def steps(self, sid, *steps):
-        path = self.home / f".gemini/antigravity/conversations/{sid}.db"
+    def steps(self, sid, *steps, name="antigravity"):
+        path = self.home / f".gemini/{name}/conversations/{sid}.db"
         path.parent.mkdir(parents=True, exist_ok=True)
         database = sqlite3.connect(path)
         database.execute("CREATE TABLE steps (idx, step_type, status)")
@@ -292,6 +305,36 @@ class AntigravitySessions(LocalCase):
         self.assertEqual(rows(1000), {"child": ("running", 1000, 0)})
         self.assertEqual(rows(1000 + live.SILENT), {})
         self.assertFalse(reader.odd)
+
+    def test_the_copy_in_the_other_index_does_not_count(self):
+        """The app lists conversations of the command line tool with a newer time, but as if nothing ran in them."""
+        cli = "CORTEX_TRAJECTORY_SOURCE_CLI"
+        self.add("antigravity", ("run", "", cli, 3, 80), ("over", "", cli, 3, 80), ("app", "App", "", 90, 200, "", 1), ("child", "", cli, 3, 80, "run"))
+        self.add("antigravity-cli", ("run", "", "", 170, 80, "", 1), ("over", "", "", 9, 80), ("app", "App", "", 5, 200), ("child", "", "", 20, 80, "run"))
+        for sid in ("run", "over", "child"):
+            self.steps(sid, (15, 3), name="antigravity-cli")
+        self.steps("app", (15, 3))
+        reader = live.Antigravity()
+        rows = {r["id"][12:]: (r["state"], NOW - r["since"], r.get("process"), len(r.get("subs", ()))) for r in reader.rows(NOW)}
+        self.assertEqual(rows, {"run": ("running", 80, ("agy", NOW - 80), 0), "app": ("running", 200, None, 0)})
+        self.assertFalse(reader.odd)
+
+    def test_a_command_that_was_killed(self):
+        self.add("antigravity-cli", ("run", "", "CORTEX_TRAJECTORY_SOURCE_CLI", 5, 80, "", 1))
+        self.steps("run", (132, 2), name="antigravity-cli")
+        lock = self.home / ".gemini/antigravity-cli/presence/run.lock"
+        lock.parent.mkdir()
+        states = lambda: [r["state"] for r in live.Antigravity().rows(NOW)]
+        self.assertEqual(states(), ["running"])
+        lock.touch()
+        # Only Windows refuses to read a locked file.
+        self.assertEqual(states(), [] if os.name == "nt" else ["running"])
+        if os.name == "nt":
+            import msvcrt
+
+            with lock.open("r+b") as stream:
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+                self.assertEqual(states(), ["running"])
 
     def test_a_question_stays_until_it_is_answered(self):
         self.add("antigravity", ("asks", "Old question", "", 4000, 4100), ("works", "Silent", "", 4000, 4100, "", 1),
@@ -720,6 +763,8 @@ class Subagents(LocalCase):
         own = {7: ("claude.exe", NOW - 5000, 1), 8: ("bash.exe", NOW - 99, 7), 20: ("codex.exe", NOW - 52, 8),
                21: ("codex.exe", NOW - 51, 8), 22: ("claude.exe", NOW - 42, 8)}
         self.assertEqual(self.started(own, claude, one, two, print_), {"claude:a": ["claude", "codex", "codex"]})
+        gemini = {**live.row("antigravity", "g", "", "running", NOW - 40), "process": ("agy", NOW - 40)}
+        self.assertEqual(self.started({**own, 24: ("agy.exe", NOW - 42, 8), 4: ("agy.exe", NOW - 9000, 1)}, claude, gemini), {"claude:a": ["antigravity"]})
         # Started by hand, or by a process that is gone.
         self.assertEqual(self.started({**own, 8: ("bash.exe", NOW - 99, 3)}, claude, one), {"claude:a": [], "codex:one": []})
         self.assertEqual(self.started({7: own[7]}, claude, one), {"claude:a": [], "codex:one": []})
