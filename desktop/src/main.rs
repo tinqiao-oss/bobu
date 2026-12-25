@@ -1,5 +1,5 @@
 //! Bobu desktop island (Windows only).
-//! Rest the cursor on the pill or press the shortcut to open it; drag it anywhere.
+//! Rest the cursor on the pill or press the shortcut to open it; drag the pill or the panel anywhere.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod feed;
@@ -10,7 +10,7 @@ mod sound;
 mod win;
 
 use feed::{drop_titles, Feed};
-use island::{Edge, Input, Island, Place, View, MARGIN, PANEL};
+use island::{Edge, Input, Island, Place, View, WINDOW};
 use serde_json::{json, Value};
 use settings::{Settings, AGENTS, CHOICES, THEME};
 use sound::Sounds;
@@ -23,7 +23,6 @@ use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
 use tauri::{include_image, AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, Wry};
 
-const WINDOW: (f64, f64) = (PANEL.0 + 2.0 * MARGIN, PANEL.1 + 2.0 * MARGIN);
 /// Of the entry in the list of programs that start with Windows.
 const NAME: &str = "Bobu";
 const HOME: &str = "https://github.com/tinqiao-oss/bobu";
@@ -73,6 +72,7 @@ fn payload(isl: &Island, data: &Option<Value>, settings: &Settings, taken: Optio
         "view": view,
         "edge": isl.place.edge.name(),
         "pill": isl.place.pill(isl.pill),
+        "panel": isl.panel,
         "dragging": isl.dragging(),
         "bounds": (!isl.moving()).then(|| [x(a.left), y(a.top), x(a.right), y(a.bottom)]),
         "data": data,
@@ -272,10 +272,10 @@ fn run_loop(app: AppHandle, hwnd: win::Handle, toggle: win::Handle) {
     let quit = win::quit_event();
 
     loop {
-        if isl.moving() {
+        if isl.moving() || isl.pressed() {
             win::next_frame();
         } else {
-            std::thread::sleep(Duration::from_millis(if isl.view == View::Open { 16 } else { 33 }));
+            std::thread::sleep(Duration::from_millis(if isl.view == View::Open || !through { 16 } else { 33 }));
         }
         if win::signalled(quit.0) {
             return app.exit(0);
@@ -304,7 +304,7 @@ fn run_loop(app: AppHandle, hwnd: win::Handle, toggle: win::Handle) {
             save_place(&app, &isl);
         }
         // Screens come and go, change size or are not ready yet right after signing in.
-        if isl.view == View::Open {
+        if isl.view == View::Open || isl.moving() {
             home = isl.screen.middle();
         }
         if !isl.moving() {
@@ -346,8 +346,9 @@ fn run_loop(app: AppHandle, hwnd: win::Handle, toggle: win::Handle) {
             shown_at = (isl.center, isl.screen.scale);
             win::show(hwnd, isl.center, WINDOW, isl.screen.scale);
         }
-        if isl.screen.zoom != zoom {
-            zoom = isl.screen.zoom;
+        let needed = isl.screen.scale / win::scale_of(hwnd);
+        if needed != zoom {
+            zoom = needed;
             let _ = app.get_webview_window("main").map(|w| w.set_zoom(zoom));
         }
         let next = payload(&isl, &data, &settings, settings.shortcut().filter(|_| taken));
@@ -367,8 +368,8 @@ fn run_loop(app: AppHandle, hwnd: win::Handle, toggle: win::Handle) {
             let _ = app.emit("view", &next);
             sent = next;
         }
-        // Clicks pass through everywhere but on the open panel.
-        let wanted = !isl.takes((x as f64, y as f64));
+        // Clicks pass through everywhere but on the island.
+        let wanted = !isl.takes((x as f64, y as f64), left || right);
         if wanted != through {
             through = wanted;
             win::click_through(hwnd, through);

@@ -11,7 +11,7 @@ use windows_sys::Win32::System::SystemInformation::GetSystemTime;
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::HiDpi::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
-use windows_sys::Win32::UI::Shell::ShellExecuteW;
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass, ShellExecuteW};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 /// A window or event handle that may cross threads.
@@ -129,14 +129,7 @@ pub fn screen_at(x: i32, y: i32, (size, gap): (f64, f64)) -> Screen {
         let rect = |r: RECT| Rect { left: r.left as f64, top: r.top as f64, right: r.right as f64, bottom: r.bottom as f64 };
         let work = rect(info.rcWork);
         let dpi = dx as f64 / 96.0;
-        let zoom = Screen::zoom_to_fit(dpi, &work, size);
-        Screen {
-            area: rect(r),
-            work,
-            scale: dpi * zoom,
-            zoom,
-            gap,
-        }
+        Screen { area: rect(r), work, scale: dpi * Screen::zoom_to_fit(dpi, &work, size), gap }
     }
 }
 
@@ -219,8 +212,20 @@ pub fn play(wav: &'static [u8]) {
     unsafe { PlaySoundW(wav.as_ptr().cast(), null_mut(), SND_MEMORY | SND_ASYNC | SND_NODEFAULT) };
 }
 
+/// The size of the window is up to the main loop alone. Tauri would change it with the scale of the screen.
+unsafe extern "system" fn keep_size(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+    if msg == WM_DPICHANGED { 0 } else { unsafe { DefSubclassProc(hwnd, msg, w, l) } }
+}
+
+/// The scale at which Windows draws the window: that of the screen with most of it. In a corner this can be
+/// the screen next to the one where the island is seen.
+pub fn scale_of(hwnd: HWND) -> f64 {
+    unsafe { GetDpiForWindow(hwnd) as f64 / 96.0 }
+}
+
 pub fn prepare(hwnd: HWND) {
     unsafe {
+        SetWindowSubclass(hwnd, Some(keep_size), 1, 0);
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         let add = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | add as isize);

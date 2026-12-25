@@ -27,11 +27,12 @@ an agent's state or quota can no longer be read, usually because an update chang
 and the quota appears. If you would rather not, set `antigravity` to `null` in the [`config.json`](../README.md#quotas) and the line is gone.
 
 - Rest the cursor on the pill, or press `Ctrl+Alt+G`, to open it. Move away to close it.
-- Right-click the open panel or the tray icon for the [settings](#settings).
-- Drag the open panel anywhere. Let go near an edge and it attaches there; let go in the open and it floats.
+- Right-click the island or the tray icon for the [settings](#settings).
+- Drag it anywhere, corners included. You can take the pill at once, before it opens; the open panel turns into the pill as soon as you drag it.
+  Let go near an edge and it attaches there; let go in the open and it floats. It then stays small until the cursor has left it.
   It stays where you put it, except that the shortcut brings an attached one to the screen with the cursor. The place is remembered
   (`%APPDATA%\tools.bobu.desktop\place.json`); the tray menu moves it back to the top.
-- Closed, it is a small pill with one logo each for Claude, Codex, Antigravity and Grok, stacked on the left and right edges. Clicks go through it.
+- Closed, it is a small pill with one logo each for Claude, Codex, Antigravity and Grok, stacked on the left and right edges.
   Work of others, such as MiniMax, has a dot instead of a logo.
   - The logo is bright while that agent works, with a number when several of its conversations do. Otherwise it is grey.
     It springs up once when the agent begins.

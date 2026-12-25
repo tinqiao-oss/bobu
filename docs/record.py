@@ -42,7 +42,7 @@ PAGE = """(() => {
     a.currentTime = clock - born.get(a);
   } };
   const quota = (left, days) => ({ left, resets: start + days * day, at: start });
-  const state = () => ({ dragging: false, bounds: null, hidden: [], taken: null, pill, ...scene, data: {
+  const state = () => ({ dragging: false, bounds: null, hidden: [], taken: null, pill, panel: [0, 0], ...scene, data: {
     agents: ['claude', 'codex', 'antigravity', 'grok'], unreadable: { state: [], quota: [] },
     rows: scene.rows.map((r) => ({ ...r, since: start - r.minutes * 60 })),
     quota: { claude: quota(74, 3.6), codex: quota(38, 4.2), antigravity: quota(66, 3.9), antigravity_claude: quota(82, 3.1), grok: quota(91, 5.1) } } });
@@ -126,7 +126,7 @@ class Browser:
 
 async def film(browser, lang, folder):
     """Claude begins, Antigravity needs an answer, and the panel opens."""
-    look = {"lang": lang, "look": "plain", "theme": "dark", "edge": "top", "middle": 112}
+    look = {"lang": lang, "look": "plain", "theme": "dark", "edge": "top", "middle": 36, "panel": [0, 76]}
     scenes = {0: ("pill", "codex"), 920: ("pill", "claude", "codex"), 2320: ("pill", "waiting", "claude", "codex"),
               3320: ("open", "waiting", "claude", "codex")}
     await browser.open(880, 262, (*DAY, 1), still=False)
@@ -149,7 +149,7 @@ async def styles(browser, lang):
         part = Image.new("RGBA", (1480, 640), (*ground, 255))
         for view, edge, top in ("pill", "top", 0 if look == "notch" else 16), ("open", "free", 100):
             await browser.open(740, 320, (0, 0, 0, 0), still=True)
-            await browser.stage(view=view, edge=edge, middle=top + 98, look=look, theme=theme, lang=lang, rows=rows(lang, "waiting", "claude", "codex"))
+            await browser.stage(view=view, edge=edge, middle=top + (98 if view == "open" else 18 if look == "notch" else 22), look=look, theme=theme, lang=lang, rows=rows(lang, "waiting", "claude", "codex"))
             await browser.settle()
             part.alpha_composite(Image.open(io.BytesIO(await browser.shot())).convert("RGBA"))
         sheet.paste(part.convert("RGB"), (i % 2 * 1480, i // 2 * 640))

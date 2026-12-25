@@ -8,8 +8,8 @@ const el = (tag, cls, text) => {
   return n;
 };
 
-// The open panel is always in the middle of the window; the pill sits on the side of the
-// attached edge and slides out over it to hide.
+// The pill is always in the middle of the window and slides out over the attached edge to hide.
+// Where the open panel is from there, so that it fits on the screen, comes with the rest.
 const PANEL = { w: 680, h: 196 };
 const GAP = 14;
 // The longest pill, in a row and in a column. The same numbers are in island.rs.
@@ -25,13 +25,13 @@ const LOOKS = {
 const SIDE = { top: [0, -1], bottom: [0, 1], left: [-1, 0], right: [1, 0], free: [0, 0] };
 const KEYS = ['w', 'h', 'x', 'y', 'r', 'panel', 'seen'];
 
-function restAt({ view, edge, pill: [w, h] }) {
-  if (view === 'open') return { ...PANEL, x: 0, y: 0, r: style.corners[1], panel: 1, seen: 1 };
+function restAt({ view, edge, pill: [w, h], panel: [x, y] }) {
+  if (view === 'open') return { ...PANEL, x, y, r: style.corners[1], panel: 1, seen: 1 };
   const [sx, sy] = SIDE[edge], out = view === 'hidden' ? 1 : 0;
   return {
     w, h, r: style.corners[0], panel: 0, seen: 1 - out,
-    x: sx * ((PANEL.w - w) / 2 + out * (w + GAP + 12)),
-    y: sy * ((PANEL.h - h) / 2 + out * (h + GAP + 12)),
+    x: sx * out * (w + GAP + 12),
+    y: sy * out * (h + GAP + 12),
   };
 }
 
@@ -39,7 +39,7 @@ const still = matchMedia('(prefers-reduced-motion: reduce)');
 const lightTheme = matchMedia('(prefers-color-scheme: light)');
 let look = 'plain';
 let style = LOOKS[look];
-let goal = restAt({ view: 'hidden', edge: 'top', pill: [120, 44] });
+let goal = restAt({ view: 'hidden', edge: 'top', pill: [120, 44], panel: [0, 0] });
 const now = { ...goal };
 const speed = Object.fromEntries(KEYS.map((k) => [k, 0]));
 let view = 'hidden';
