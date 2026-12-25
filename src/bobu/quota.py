@@ -1,7 +1,8 @@
 """Weekly quotas from the official command-line tools, only when asked and rate-limited.
 
 A provider can have several pools: Antigravity sells Gemini and, separately, other makers'
-models. Each pool is {"left": percent, "resets": Unix time or None}.
+models. Each pool is {"left": percent, "resets": Unix time or None}, and has "short" with the same
+two for its 5-hour limit where there is one and its end is known.
 """
 
 import json
@@ -26,6 +27,7 @@ _ARGS = {"codex": ["app-server"], "antigravity": ["usage", "--json"], "grok": ["
          "claude": ["-p", "/usage", "--no-session-persistence", "--strict-mcp-config",
                     "--settings", '{"disableAllHooks": true}']}
 WEEK = 7 * 86400
+FIVE_HOURS = 5 * 3600
 COOLDOWN = 300
 MISSING = "Not installed"
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
@@ -50,21 +52,33 @@ def number(value):
     return type(value) in (int, float) and abs(value) < 1e12
 
 
-def pool(left, resets):
+def pool(left, resets, short=None):
     if not number(left) or not 0 <= left <= 100:
         raise ValueError("Expected a percentage")
-    return {"left": round(left, 2), "resets": int(resets) if number(resets) else None}
+    # A little that is left is not none: only an empty 5-hour limit is shown.
+    found = {"left": round(left, 2) or (0.01 if left else 0), "resets": int(resets) if number(resets) else None}
+    try:
+        # Only of use with its end: it tells how long a pool that is used up stays so.
+        if short and number(short["resets"]):
+            found["short"] = pool(short["left"], short["resets"])
+    except (ValueError, KeyError, TypeError):
+        pass
+    return found
 
 
 def codex_week(limits):
     """Codex names these fields differently in session files and in its app server."""
+    windows = {}
     for key in ("primary", "secondary"):
-        item = limits.get(key) or {}
-        if item.get("window_minutes", item.get("windowDurationMins")) == WEEK // 60:
-            used = item.get("used_percent", item.get("usedPercent"))
-            if number(used):
-                return pool(100 - used, item.get("resets_at", item.get("resetsAt")))
-    return None
+        item = limits.get(key)
+        if not isinstance(item, dict):
+            continue
+        used = item.get("used_percent", item.get("usedPercent"))
+        minutes = item.get("window_minutes", item.get("windowDurationMins"))
+        if number(used) and minutes in (WEEK // 60, FIVE_HOURS // 60):
+            windows.setdefault(minutes, {"left": 100 - used, "resets": item.get("resets_at", item.get("resetsAt"))})
+    week = windows.get(WEEK // 60)
+    return pool(week["left"], week["resets"], windows.get(FIVE_HOURS // 60)) if week else None
 
 
 def parse_codex(result):
@@ -75,15 +89,19 @@ def parse_codex(result):
 
 
 def parse_antigravity(result):
-    pools = {}
+    weeks, shorts = {}, {}
     for group in result["command"]["data"]["groups"]:
         name = "antigravity_claude" if "claude" in str(group.get("name")).lower() else "antigravity"
         for item in group.get("buckets") or []:
-            if item.get("window") == "weekly" and name not in pools:
-                pools[name] = pool(item["remaining_fraction"] * 100, seconds(item.get("reset_time")))
-    if not pools:
+            window = item.get("window")
+            if window == "weekly" and name not in weeks:
+                weeks[name] = {"left": item["remaining_fraction"] * 100, "resets": seconds(item.get("reset_time"))}
+            # The 5-hour limit. Something odd in it leaves it out, not the week.
+            elif window == "5h" and name not in shorts and number(left := item.get("remaining_fraction")):
+                shorts[name] = {"left": left * 100, "resets": seconds(item.get("reset_time"))}
+    if not weeks:
         raise ValueError("Missing weekly buckets")
-    return pools
+    return {name: pool(week["left"], week["resets"], shorts.get(name)) for name, week in weeks.items()}
 
 
 def parse_grok(result):
@@ -115,6 +133,7 @@ def claude_reset(text, now):
 
 
 def parse_claude(text, now=None):
+    now = now or time.time()
     found = re.search(r"Current week \(all models\): (\d+(?:\.\d+)?)% used(?:[^\n]*?\bresets ([^\n]*))?", text)
     if not found and "Total cost:" in text:
         # What it says instead with an API key or another maker's models. They have no weekly limit.
@@ -124,7 +143,12 @@ def parse_claude(text, now=None):
         raise OSError("Claude could not read the quota")
     if not found:
         raise ValueError("Missing the weekly line")
-    return {"claude": pool(100 - float(found[1]), claude_reset(found[2] or "", now or time.time()))}
+    # The 5-hour limit. Without it the week is still worth showing.
+    session = re.search(r"Current session: (\d+(?:\.\d+)?)% used(?:[^\n]*?\bresets ([^\n]*))?", text)
+    ends = session and claude_reset(session[2] or "", now)
+    # The date is guessed from a month and a day, so one far off is a misreading.
+    short = ends and ends <= now + FIVE_HOURS + 600 and {"left": 100 - min(100, float(session[1])), "resets": ends}
+    return {"claude": pool(100 - float(found[1]), claude_reset(found[2] or "", now), short)}
 
 
 def path(provider):
@@ -149,7 +173,7 @@ def read_quotas():
     for provider in PROVIDERS:
         data = read_json(path(provider)) or {}
         try:
-            result[provider] = ({str(k): pool(v["left"], v["resets"]) for k, v in data["pools"].items()},
+            result[provider] = ({str(k): pool(v["left"], v["resets"], v.get("short")) for k, v in data["pools"].items()},
                                 float(data["at"]))
         except (KeyError, TypeError, ValueError, AttributeError):
             continue

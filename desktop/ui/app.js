@@ -206,13 +206,41 @@ function context(row, large) {
   return [box];
 }
 
+// Seconds until the 5-hour limit of this pool comes back, while it is used up. Nothing is used meanwhile, so an old
+// reading still holds, and its end is known without asking again.
+function blocked(pool) {
+  const short = pool?.short, wait = short ? short.resets - Date.now() / 1000 : 0;
+  return short && short.left === 0 && wait > 0 ? wait : 0;
+}
+
+// What is left cut into dashes with the same rhythm across colours. What was used too fast stays whole.
+function dashed(parts, on, period) {
+  const out = [];
+  for (const [cls, from, to] of parts) {
+    if (cls === 'fast') { out.push([cls, from, to]); continue; }
+    for (let k = Math.floor(from / period) * period; k < to; k += period) {
+      const a = Math.max(from, k), b = Math.min(to, k + on);
+      if (b - a >= 0.4) out.push([cls, a, b]);
+    }
+  }
+  return out;
+}
+
 // The quota left, the same everywhere: white is what is left for the rest of the week, green what is spare on
 // top of that, yellow what was used up faster than the week passes. The tick is how much of the week is left.
-function meter(pool, round) {
-  const left = pool?.left ?? 0, time = weekLeft(pool);
-  const parts = [['', 0, Math.min(left, time)], ['spare', time, left], ['fast', left, time]].filter(([, from, to]) => to - from >= 0.5);
-  if (round) return ring(28, [...parts, ...(pool?.resets ? [['cut', time - 2.6, time + 2.6], ['tick', time - 1.1, time + 1.1]] : [])]);
+// While its 5-hour limit is used up, what is left of the week is broken and grey: it cannot be had until then.
+function meter(pool, round, inPill) {
+  const left = pool?.left ?? 0, time = weekLeft(pool), held = !inPill && blocked(pool);
+  let parts = [['', 0, Math.min(left, time)], ['spare', time, left], ['fast', left, time]].filter(([, from, to]) => to - from >= 0.5);
+  // On, then off, in percent of the whole. The short bars of the dial take longer ones, or they blur into its scale.
+  if (held) parts = round ? dashed(parts, 4, 6) : look === 'dial' ? dashed(parts, 6, 10) : dashed(parts, 3, 5);
+  if (round) {
+    const svg = ring(28, [...parts, ...(pool?.resets ? [['cut', time - 2.6, time + 2.6], ['tick', time - 1.1, time + 1.1]] : [])]);
+    if (held) svg.classList.add('held');
+    return svg;
+  }
   const box = bar(parts);
+  if (held) box.classList.add('held');
   if (pool?.resets) {
     const tick = el('b');
     tick.style.left = `${time}%`;
@@ -251,7 +279,7 @@ function badge(agent, rows, pool) {
     box.style.setProperty('--age', `${-age}ms`);
   }
   // Without a weekly quota there is none to draw. One whose week has just ended is null until it is read again.
-  if (pool !== undefined) box.append(el('span', 'num', pool ? `${Math.round(pool.left)}` : '—'), meter(pool, style.rings[0]));
+  if (pool !== undefined) box.append(el('span', 'num', pool ? `${Math.round(pool.left)}` : '—'), meter(pool, style.rings[0], true));
   if (on > 1) box.append(el('b', 'count', `${on}`));
   unit.append(box);
   // Rows come sorted by urgency.
@@ -270,10 +298,12 @@ function quotaRow(key, agent, pool) {
     logos.append(host);
   }
   logos.append(logo(agent));
-  const old = stale(pool);
+  const old = stale(pool), wait = blocked(pool);
   if (old) li.classList.add('stale');
   const time = old ? t.old(Math.round((Date.now() / 1000 - pool.at) / 3600)) : pool?.resets ? until(Math.max(0, pool.resets - Date.now() / 1000)) : '';
-  li.append(logos, meter(pool, style.rings[1]), percent(pool), el('span', 'time soft', time));
+  // Used up for now: when it comes back instead, which matters more than when the week ends.
+  const minutes = Math.ceil(wait / 60), back = `5h ${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`;
+  li.append(logos, meter(pool, style.rings[1]), percent(pool), wait ? el('span', 'time back', back) : el('span', 'time soft', time));
   return li;
 }
 

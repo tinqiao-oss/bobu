@@ -20,6 +20,9 @@ light ground) is the quota left for it, green beyond the tick is spare, and yell
 the week passes: at this pace the quota runs out before it resets. The Claude quota that hangs on Antigravity is its
 separate pool for Claude and GPT models.
 
+When the 5-hour limit of a quota is used up, the open panel draws what is left of the week broken and grey, since it
+cannot be had for now, and tells when it comes back, such as `5h 1:20` in red. The pill does not change.
+
 A quota that was not refreshed for an hour turns grey, on the pill as well, and the open panel says how old it is. A yellow line tells when
 an agent's state or quota can no longer be read, usually because an update changed the format.
 

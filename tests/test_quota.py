@@ -273,11 +273,23 @@ sys.exit(subprocess.run([sys.executable, "-I", "-S", *sys.argv[1:]],
 class Quotas(LocalCase):
     def test_claude_usage_text(self):
         now = datetime(2026, 12, 28, 9).timestamp()
-        text = ("Current session: 4% used \u00b7 resets Dec 28, 4:50pm (Asia/Singapore)\n"
+        text = ("Current session: 4% used \u00b7 resets Dec 28, 1:50pm (Asia/Singapore)\n"
                 "Current week (all models): 12.5% used \u00b7 resets Jan 2, 12:30am (Asia/Singapore)\n"
                 "Current week (Fable): 99% used \u00b7 resets Jan 3, 12pm (Asia/Singapore)\n")
         self.assertEqual(quota.parse_claude(text, now),
-                         {"claude": {"left": 87.5, "resets": int(datetime(2027, 1, 2, 0, 30).timestamp())}})
+                         {"claude": {"left": 87.5, "resets": int(datetime(2027, 1, 2, 0, 30).timestamp()),
+                                     "short": {"left": 96.0, "resets": int(datetime(2026, 12, 28, 13, 50).timestamp())}}})
+        # As it is written now, and used up.
+        full = ("Current session: 100% used \u00b7 4h 53m of 5h \u00b7 resets Dec 28, 11:30am (Asia/Singapore)\n"
+                "Current week (all models): 27% used \u00b7 day 4 of 7 \u00b7 resets Dec 29, 12pm (Asia/Singapore)\n")
+        self.assertEqual(quota.parse_claude(full, now)["claude"]["short"],
+                         {"left": 0.0, "resets": int(datetime(2026, 12, 28, 11, 30).timestamp())})
+        # Without its end, or with one that cannot be, the 5-hour limit is left out, and the week stays.
+        for session in ("Current session: 100% used\n", "Current session: 100% used \u00b7 resets Dec 29, 12pm\n"):
+            self.assertEqual(quota.parse_claude(session + "Current week (all models): 27% used \u00b7 resets Dec 29, 12pm\n", now),
+                             {"claude": {"left": 73.0, "resets": int(datetime(2026, 12, 29, 12).timestamp())}})
+        # A little that is left is not none.
+        self.assertEqual(quota.pool(5, 9, {"left": 0.003, "resets": 7})["short"], {"left": 0.01, "resets": 7})
         self.assertEqual(
             quota.parse_claude("Current week (all models): 2% used \u00b7 day 1 of 7 \u00b7 resets Jan 2, 12:30am (X)\n", now),
             {"claude": {"left": 98.0, "resets": int(datetime(2027, 1, 2, 0, 30).timestamp())}},
@@ -297,11 +309,15 @@ class Quotas(LocalCase):
     def test_codex_weekly_window(self):
         live = {"primary": {"windowDurationMins": 300, "usedPercent": 1, "resetsAt": 5},
                 "secondary": {"windowDurationMins": 10080, "usedPercent": 3, "resetsAt": 9}}
-        expected = {"codex": {"left": 97, "resets": 9}}
+        expected = {"codex": {"left": 97, "resets": 9, "short": {"left": 99, "resets": 5}}}
         self.assertEqual(quota.parse_codex({"rateLimitsByLimitId": {"codex": live}, "rateLimits": {}}), expected)
         self.assertEqual(quota.parse_codex({"rateLimits": live}), expected)
         self.assertEqual(quota.codex_week({"primary": {"window_minutes": 10080, "used_percent": 3, "resets_at": 9}}),
-                         expected["codex"])
+                         {"left": 97, "resets": 9})
+        # A 5-hour window without its end, or with nonsense, leaves the week alone.
+        for odd in ({"window_minutes": 300, "used_percent": 100}, {"window_minutes": 300, "used_percent": 130, "resets_at": 5}, "unavailable"):
+            self.assertEqual(quota.codex_week({"primary": odd, "secondary": {"window_minutes": 10080, "used_percent": 3, "resets_at": 9}}),
+                             {"left": 97, "resets": 9})
         with self.assertRaises(ValueError):
             quota.parse_codex({"rateLimits": {"primary": live["primary"], "secondary": None}})
 
@@ -331,6 +347,22 @@ for method in ("initialize", "initialized", "account/rateLimits/read"):
             self.assertEqual(quota.request("antigravity"),
                              {"antigravity": {"left": 88.59, "resets": 1_800_000_000},
                               "antigravity_claude": {"left": 50, "resets": 1_800_000_000}})
+        # As it answers now: the 5-hour limit with its end. One that makes no sense leaves the week alone.
+        used_up = {"window": "5h", "remaining_fraction": 0, "reset_time": "2027-01-15T08:00:00Z"}
+        data["command"]["data"]["groups"][0]["buckets"][0] = used_up
+        data["command"]["data"]["groups"][1]["buckets"][0] = {"window": "5h", "remaining_fraction": "none", "reset_time": 5}
+        self.assertEqual(quota.parse_antigravity(data),
+                         {"antigravity": {"left": 88.59, "resets": 1_800_000_000, "short": {"left": 0, "resets": 1_800_000_000}},
+                          "antigravity_claude": {"left": 50, "resets": 1_800_000_000}})
+
+    def test_the_5_hour_limit_is_kept(self):
+        short = {"left": 0, "resets": 1_800_000_000}
+        store.atomic_json(quota.path("claude"), {"at": 1, "pools": {"claude": {"left": 40, "resets": 9, "short": short}}})
+        self.assertEqual(quota.read_quotas()["claude"][0], {"claude": {"left": 40, "resets": 9, "short": short}})
+        # A damaged one costs only itself.
+        for odd in ({"left": 140, "resets": 5}, {"left": 0}, "used up", [0, 5]):
+            store.atomic_json(quota.path("claude"), {"at": 1, "pools": {"claude": {"left": 40, "resets": 9, "short": odd}}})
+            self.assertEqual(quota.read_quotas()["claude"][0], {"claude": {"left": 40, "resets": 9}})
 
     def test_grok_week(self):
         data = {"status": "ok", "plan": "Premium", "period": "weekly", "usedPercent": 0.021668472372697724,

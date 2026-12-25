@@ -53,7 +53,7 @@ bobu status
 {"agents": ["claude", "codex"],
  "rows": [{"id": "claude:…", "source": "claude", "title": "Fix the build", "state": "running", "since": 1800000000,
            "model": "Opus 5.6", "context": {"used": 216000, "line": 367000}}],
- "quota": {"claude": {"left": 87.5, "resets": 1800400000, "at": 1799999940}},
+ "quota": {"claude": {"left": 87.5, "resets": 1800400000, "at": 1799999940, "short": {"left": 0, "resets": 1800010000}}},
  "unreadable": {"state": [], "quota": []}}
 ```
 
@@ -98,7 +98,9 @@ A script that starts agents or other long jobs can show up too. It writes one sm
 
 ## Quotas
 
-Only weekly limits are shown. Grok gives it out since version 2. Antigravity has two pools: `antigravity` for Gemini models and `antigravity_claude` for the Claude and GPT models it offers.
+The island shows weekly limits. Grok gives it out since version 2. Antigravity has two pools: `antigravity` for Gemini models and `antigravity_claude` for the Claude and GPT models it offers.
+
+Where a pool also has a 5-hour limit and says when it ends, as Claude, Antigravity and some Codex plans do, it is in `short`, with the same `left` and `resets`. The island only shows it while it is used up.
 
 Codex is asked through `codex app-server`, Antigravity through `agy usage --json`, Grok through `grok usage --json` and Claude through `claude -p "/usage"`, which calls no model. These tools handle their own sign-in and may contact their providers. Each is asked at most once every five minutes, failed attempts included. A failed attempt keeps the last value.
 

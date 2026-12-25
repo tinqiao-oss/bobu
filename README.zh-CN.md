@@ -53,7 +53,7 @@ bobu status
 {"agents": ["claude", "codex"],
  "rows": [{"id": "claude:…", "source": "claude", "title": "修复构建", "state": "running", "since": 1800000000,
            "model": "Opus 5.6", "context": {"used": 216000, "line": 367000}}],
- "quota": {"claude": {"left": 87.5, "resets": 1800400000, "at": 1799999940}},
+ "quota": {"claude": {"left": 87.5, "resets": 1800400000, "at": 1799999940, "short": {"left": 0, "resets": 1800010000}}},
  "unreadable": {"state": [], "quota": []}}
 ```
 
@@ -98,7 +98,9 @@ bobu status
 
 ## 额度
 
-只显示每周额度。Grok 从 2.0 起才提供。Antigravity 有两份：`antigravity` 是 Gemini 模型的，`antigravity_claude` 是其中 Claude 和 GPT 模型共用的。
+小窗显示每周额度。Grok 从 2.0 起才提供。Antigravity 有两份：`antigravity` 是 Gemini 模型的，`antigravity_claude` 是其中 Claude 和 GPT 模型共用的。
+
+某份额度另有 5 小时限额、并且给出恢复时间时（Claude、Antigravity 和 Codex 的部分套餐），写在 `short` 里，同样是 `left` 和 `resets`。小窗只在它用完时显示。
 
 Codex 通过 `codex app-server` 查询，Antigravity 用 `agy usage --json`，Grok 用 `grok usage --json`，Claude 用 `claude -p "/usage"`，不调用模型。登录由这些工具自己处理，它们可能会连接各自的服务。每家最多五分钟查一次，失败也算一次。查询失败时保留上次的数值。
 

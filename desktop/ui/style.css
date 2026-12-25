@@ -51,6 +51,9 @@ ul { list-style: none; }
 .ring .fast { stroke: var(--fast); }
 .ring .cut, .ring .tick { stroke-width: 5; }
 .ring .cut { stroke: var(--cut); }
+/* Its 5-hour limit is used up: what is left of the week cannot be had for now. */
+.bar.held i:not(.fast) { background: var(--soft); }
+.ring.held circle:not(.track, .cut, .tick, .fast) { stroke: var(--soft); }
 
 /* The pill. */
 #pill { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
@@ -159,6 +162,7 @@ h1 { font-size: 27px; line-height: 36px; font-weight: 600; margin: 8px 0 28px; w
 .stale :is(.bar, .ring, .num), #quota .stale img { filter: var(--invert, ) grayscale(1); opacity: .45; }
 #quota .stale .left { color: var(--soft); opacity: .6; }
 #quota .stale .time { font-size: 12px; }
+#quota .back { font-size: 13px; font-weight: 600; color: var(--failed-text); }
 /* A pool that belongs to the agent before it. */
 #quota .pair { display: flex; }
 #quota .host { display: none; }
