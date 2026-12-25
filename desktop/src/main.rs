@@ -416,6 +416,9 @@ fn main() {
                 .focused(false)
                 .focusable(false)
                 .visible(false)
+                // Drawing this little page without the graphics card saves its own process, about 65 MB, and no
+                // processor time. Setting these replaces the defaults of wry, so its first part is theirs.
+                .additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-gpu")
                 .build()?;
             let hwnd = win::Handle(window.hwnd()?.0 as _);
             win::prepare(hwnd.0);

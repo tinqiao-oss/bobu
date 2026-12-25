@@ -141,7 +141,7 @@ dependencies = [
 
 [[package]]
 name = "bobu-desktop"
-version = "0.1.28"
+version = "0.1.29"
 dependencies = [
  "serde_json",
  "tauri",
