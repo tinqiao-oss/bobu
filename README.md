@@ -26,6 +26,7 @@ Rest the cursor on the island, or press `Ctrl+Alt+G`, to open it. Everything els
 
 - Bobu never looks for updates by itself. **Look for a newer version** in the menu opens the release page.
 - Claude Code and Codex may also run on an API key or on models of others, such as DeepSeek, Kimi or GLM. The island then shows the name of that model and no quota.
+- At the start and every half hour, Bobu runs the official command-line tools in the background to ask for the quotas. A proxy that is only set in one terminal window does not apply to them: set it in the environment variables of your account or in the settings of that tool. To keep Bobu from asking one of them, write the [`config.json`](#quotas) before you start it.
 - It does not see agents that run in WSL, in a container or on another computer.
 - Uninstalling keeps the last quotas and the settings.
 

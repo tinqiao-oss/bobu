@@ -13,7 +13,7 @@ import winreg
 from pathlib import Path
 
 APP = Path(os.environ["LOCALAPPDATA"]) / "Programs/Bobu"
-CONFIG = Path(os.environ["APPDATA"]) / "dev.bobu.desktop"
+CONFIG = Path(os.environ["APPDATA"]) / "tools.bobu.desktop"
 RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 LICENSES = ("THIRD-PARTY-LICENSES.txt", "RUST-LICENSES.html", "runtime/PYTHON-LICENSE.txt", "runtime/PYTHON-PARTS-LICENSES.txt")
 QUIET = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]

@@ -6,7 +6,7 @@ A small island on the desktop. It shows which agent waits for you, what just
 finished, what is running and how much of each weekly quota is left. Windows only for now.
 
 It runs `bobu feed`, which changes no agent configuration. The [installer](../README.md#install) brings
-that along. Without it, if `bobu` is not on `PATH`, name the command in `%APPDATA%\dev.bobu.desktop\config.json`:
+that along. Without it, if `bobu` is not on `PATH`, name the command in `%APPDATA%\tools.bobu.desktop\config.json`:
 
 ```json
 {"feed": ["C:/path/to/python.exe", "-m", "bobu", "feed"]}
@@ -27,7 +27,7 @@ an agent's state or quota can no longer be read, usually because an update chang
 - Right-click the open panel or the tray icon for the [settings](#settings).
 - Drag the open panel anywhere. Let go near an edge and it attaches there; let go in the open and it floats.
   It stays where you put it, except that the shortcut brings an attached one to the screen with the cursor. The place is remembered
-  (`%APPDATA%\dev.bobu.desktop\place.json`); the tray menu moves it back to the top.
+  (`%APPDATA%\tools.bobu.desktop\place.json`); the tray menu moves it back to the top.
 - Closed, it is a small pill with one logo each for Claude, Codex, Antigravity and Grok, stacked on the left and right edges. Clicks go through it.
   Work of others, such as MiniMax, has a dot instead of a logo.
   - The logo is bright while that agent works, with a number when several of its conversations do. Otherwise it is grey.
@@ -49,7 +49,7 @@ an agent's state or quota can no longer be read, usually because an update chang
 
 ## Settings
 
-They are all in the menu, take effect at once and are kept in `%APPDATA%\dev.bobu.desktop\settings.json`.
+They are all in the menu, take effect at once and are kept in `%APPDATA%\tools.bobu.desktop\settings.json`.
 
 - **Style**: plain, dial (figures like on an instrument), notch (black, grown out of the edge of the screen) or discs
   (each agent on its own). Dark or light, or as Windows is set; the notch is always black.

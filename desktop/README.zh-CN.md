@@ -4,7 +4,7 @@
 
 桌面上的一个小窗，显示哪个智能体在等你、什么刚做完、什么正在跑，以及每家的周额度还剩多少。目前只支持 Windows。
 
-它在后台运行 `bobu feed`，不改任何智能体的配置。[安装包](../README.zh-CN.md#安装)里已经带上了。自己编译时，如果 `PATH` 里没有 `bobu`，就在 `%APPDATA%\dev.bobu.desktop\config.json` 里写明命令：
+它在后台运行 `bobu feed`，不改任何智能体的配置。[安装包](../README.zh-CN.md#安装)里已经带上了。自己编译时，如果 `PATH` 里没有 `bobu`，就在 `%APPDATA%\tools.bobu.desktop\config.json` 里写明命令：
 
 ```json
 {"feed": ["C:/path/to/python.exe", "-m", "bobu", "feed"]}
@@ -32,7 +32,7 @@
 
 ## 设置
 
-在展开的面板或托盘图标上点右键，改了马上生效，保存在 `%APPDATA%\dev.bobu.desktop\settings.json`。
+在展开的面板或托盘图标上点右键，改了马上生效，保存在 `%APPDATA%\tools.bobu.desktop\settings.json`。
 
 - **画面风格**：简洁、仪表、刘海（黑色，从屏幕边缘长出来）、圆片（每家各自独立）。深色、浅色，或跟随系统；刘海只有黑色。
 - **大小**：小、标准、大。屏幕放不下时会自动缩小。
