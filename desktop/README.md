@@ -23,6 +23,9 @@ separate pool for Claude and GPT models.
 A quota that was not refreshed for an hour turns grey, on the pill as well, and the open panel says how old it is. A yellow line tells when
 an agent's state or quota can no longer be read, usually because an update changed the format.
 
+"Quota needs the agy command-line tool" next to Antigravity means that only its desktop app is there. [Install `agy`](../README.md#install)
+and the quota appears. If you would rather not, set `antigravity` to `null` in the [`config.json`](../README.md#quotas) and the line is gone.
+
 - Rest the cursor on the pill, or press `Ctrl+Alt+G`, to open it. Move away to close it.
 - Right-click the open panel or the tray icon for the [settings](#settings).
 - Drag the open panel anywhere. Let go near an edge and it attaches there; let go in the open and it floats.

@@ -164,6 +164,23 @@ sys.exit(subprocess.run([sys.executable, "-I", "-S", *sys.argv[1:]],
             self.assertEqual(quota.binary("claude")[0], sys.executable)
             self.assertEqual(quota.binary("codex"), [str(exe), "app-server"])
 
+    def test_finds_antigravity_where_its_installer_puts_it(self):
+        # Each one goes before the last.
+        for folder in (".local/bin", "local/agy/bin", ".gemini/bin"):
+            tool = self.home / folder / "agy.exe"
+            tool.parent.mkdir(parents=True)
+            tool.touch()
+            self.assertEqual(quota.binary("antigravity"), [str(tool), "usage", "--json"])
+
+    def test_a_missing_tool_starts_no_cooldown(self):
+        with patch.object(quota, "_run", return_value={"antigravity": {"left": 7, "resets": None}}) as request:
+            self.assertEqual(quota.refresh_quota("antigravity"), quota.MISSING)
+            self.assertEqual(quota.attempts(), {})
+            request.assert_not_called()
+            store.atomic_json(self.config, {"commands": {"antigravity": [sys.executable]}})
+            self.assertIsNone(quota.refresh_quota("antigravity"))
+            self.assertEqual(quota.refresh_quota("antigravity"), "Cooldown active")
+
     def test_disabled_skips_cooldown(self):
         store.atomic_json(self.config, {"commands": {"claude": None}})
         with patch("subprocess.Popen") as spawn:
@@ -237,7 +254,7 @@ sys.exit(subprocess.run([sys.executable, "-I", "-S", *sys.argv[1:]],
 
     def test_the_island_hears_about_failed_quotas_but_not_about_missing_tools(self):
         for problem, heard in (("Timed out. Check the official CLI.", 1), ("Cooldown active", 0), (None, 0),
-                               ("Failed (FileNotFoundError). Check the official CLI.", 0),
+                               (quota.MISSING, 0),
                                ("Failed (FileNotFoundError). Check the config file.", 1)):
             with patch.object(feed, "refresh_quota", return_value=problem), patch("builtins.print") as output:
                 feed.ask("claude")

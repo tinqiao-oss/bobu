@@ -73,7 +73,7 @@ const TEXT = {
     tasks: (n) => `${n} 个任务正在运行`, none: '当前没有任务', more: (n) => `还有 ${n} 个`,
     noData: '没有数据', offline: '没连上 bobu', noAgents: '没有找到支持的智能体',
     state: '状态', quota: '额度', and: '和', comma: '、', unreadable: (what) => `读不到 ${what}，格式可能变了`,
-    taken: (keys) => `快捷键 ${keys} 被占用，可在右键菜单里换`,
+    taken: (keys) => `快捷键 ${keys} 被占用，可在右键菜单里换`, agy: '装上命令行工具 agy 才能看额度',
   },
   en: {
     states: { waiting: 'needs you', failed: 'failed', lost: 'was cut off', done: 'finished', stopped: 'stopped' },
@@ -83,7 +83,7 @@ const TEXT = {
     tasks: (n) => (n === 1 ? '1 task running' : `${n} tasks running`), none: 'Nothing running', more: (n) => `${n} more`,
     noData: 'No data', offline: 'Not connected to bobu', noAgents: 'No agent found',
     state: 'status', quota: 'quota', and: '/', comma: ', ', unreadable: (what) => `Can’t read ${what} (new format?)`,
-    taken: (keys) => `${keys} is taken; right-click to change it`,
+    taken: (keys) => `${keys} is taken; right-click to change it`, agy: 'Quota needs the agy command-line tool',
   },
 };
 let t = TEXT.en;
@@ -334,6 +334,12 @@ function render({ edge, data, lang, hidden, taken }) {
     label.append(...beside, ...context(top, !beside.length));
   }
   for (const row of rest.slice(0, fits)) items.push(...(detailed(row) ? [line(row, true), under(row)] : [line(row)]));
+  // Its desktop app comes without the tool that tells the quota. That is no fault, so it only takes a line that is left.
+  if (free > 0 && mine.includes('antigravity') && data?.missing?.includes('antigravity')) {
+    const hint = el('li');
+    hint.append(logo('antigravity'), el('span', 'more', t.agy));
+    items.push(hint);
+  }
   $('panel').classList.toggle('full', items.length + (rest.length > fits) + note.length > 2);
   if (rest.length > fits) {
     const more = el('li');

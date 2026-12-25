@@ -12,9 +12,11 @@ import threading
 import time
 
 from .live import Live
-from .quota import PROVIDERS, WEEK, read_quotas, refresh_quota, stop_all, unreadable_since
+from .quota import MISSING, PROVIDERS, WEEK, read_quotas, refresh_quota, stop_all, unreadable_since
 
 FRESH = 600
+# Whose command-line tool was not found when its quota was last to be refreshed.
+_MISSING = set()
 
 
 def merge(saved, codex, now):
@@ -29,8 +31,9 @@ def merge(saved, codex, now):
 def ask(provider, config=None):
     """The island keeps what comes over standard error for bug reports."""
     problem = refresh_quota(provider, config=config)
-    # These are no problems. The last one is a tool that is not installed.
-    if problem and not problem.startswith(("Refresh", "Disabled", "Cooldown", "Failed (FileNotFoundError). Check the official")):
+    (_MISSING.add if problem == MISSING else _MISSING.discard)(provider)
+    # These are no problems.
+    if problem and not problem.startswith(("Refresh", "Disabled", "Cooldown", MISSING)):
         print(f"{provider} quota: {problem}", file=sys.stderr, flush=True)
 
 
@@ -72,6 +75,7 @@ def feed(interval=1.0, config=None):
     while True:
         now = time.time()
         state, quotas = snapshot(live, now)
+        state["missing"] = [name for name in state["agents"] if name in _MISSING]
         if asked.is_set():
             asked.clear()
             refresh(quotas, now, live.hidden, config)

@@ -27,6 +27,7 @@ Rest the cursor on the island, or press `Ctrl+Alt+G`, to open it. Everything els
 - Bobu never looks for updates by itself. **Look for a newer version** in the menu opens the release page.
 - Claude Code and Codex may also run on an API key or on models of others, such as DeepSeek, Kimi or GLM. The island then shows the name of that model and no quota.
 - At the start and every half hour, Bobu runs the official command-line tools in the background to ask for the quotas. A proxy that is only set in one terminal window does not apply to them: set it in the environment variables of your account or in the settings of that tool. To keep Bobu from asking one of them, write the [`config.json`](#quotas) before you start it.
+- With only the desktop app of Antigravity, you see its tasks but no quota. That comes from its command-line tool `agy`, which the app does not bring along: [install it](https://antigravity.google/docs/getting-started) as well. It normally uses the sign-in of the app; otherwise run `agy login` once.
 - It does not see agents that run in WSL, in a container or on another computer.
 - Uninstalling keeps the last quotas and the settings.
 
@@ -56,7 +57,7 @@ bobu status
  "unreadable": {"state": [], "quota": []}}
 ```
 
-`agents` lists those that were ever used on this computer.
+`agents` lists those that were ever used on this computer. `bobu feed` also has `missing`: those of them whose command-line tool was not found when the quotas were last refreshed.
 
 A state is `running`, `waiting`, `done` or `stopped`, or for [reported runs](#report-your-own-runs) `running`, `failed` or `lost`. Finished and failed ones are listed for ten minutes, an unanswered question in Antigravity for up to a day.
 

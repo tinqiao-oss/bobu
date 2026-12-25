@@ -27,6 +27,7 @@ Windows 桌面上的一个小窗，一眼看清哪个编程智能体在等你、
 - Bobu 不会自己检查更新。菜单里的「检查更新」会打开下载页。
 - Claude Code 和 Codex 用 API 密钥，或接 DeepSeek、Kimi、GLM 等其他模型时也能用：小窗显示实际的型号，不显示额度。
 - Bobu 启动时和之后每隔半小时，会在后台运行各家的官方命令行工具查额度。只在某个终端窗口里设的代理对它们不起作用，要设在用户环境变量或那个工具自己的设置里。不想让它查某一家，就在启动 Bobu 之前写好 [`config.json`](#额度)。
+- 只装了 Antigravity 桌面端时，能看到它的任务，看不到额度。额度要靠它的命令行工具 `agy` 来查，桌面端不带，需要[另外安装](https://antigravity.google/docs/getting-started)。装好后一般会沿用桌面端的登录；没有的话，运行一次 `agy login`。
 - 看不到在 WSL、容器或另一台电脑里跑的智能体。
 - 卸载时保留最近的额度和设置。
 
@@ -56,7 +57,7 @@ bobu status
  "unreadable": {"state": [], "quota": []}}
 ```
 
-`agents` 是这台电脑上用过的智能体。
+`agents` 是这台电脑上用过的智能体。`bobu feed` 还会给出 `missing`：其中哪几家在上次刷新额度时没找到命令行工具。
 
 `state` 有四种：`running` 在跑，`waiting` 在等你，`done` 刚做完（保留十分钟），`stopped` 停下了。[自己上报的任务](#上报自己的任务)另有 `failed` 失败和 `lost` 中途断了，同样保留十分钟。Antigravity 里没回答的提问最多保留一天。
 

@@ -18,7 +18,7 @@ class LocalCase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.home)
         self.root = self.home / "state"
         for key, value in {"BOBU_HOME": str(self.root), "HOME": str(self.home),
-                           "USERPROFILE": str(self.home), "PATH": SYSTEM_PATH}.items():
+                           "USERPROFILE": str(self.home), "LOCALAPPDATA": str(self.home / "local"), "PATH": SYSTEM_PATH}.items():
             if key in os.environ:
                 self.addCleanup(os.environ.__setitem__, key, os.environ[key])
             else:

@@ -27,6 +27,7 @@ _ARGS = {"codex": ["app-server"], "antigravity": ["usage", "--json"], "grok": ["
                     "--settings", '{"disableAllHooks": true}']}
 WEEK = 7 * 86400
 COOLDOWN = 300
+MISSING = "Not installed"
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 _LOCKS = {name: threading.Lock() for name in PROVIDERS}
 _GATE = threading.Lock()
@@ -223,10 +224,12 @@ def _command(provider, cmd):
         exe = next((str(file) for file in candidates if file.is_file()), None)
     else:
         exe = shutil.which(name)
-    folder = {"agy": ".gemini/bin", "claude": ".local/bin", "grok": ".grok/bin"}.get(name)
-    if not exe and folder:
-        exe = next((str(file) for file in (Path.home() / folder / (name + ".exe"), Path.home() / folder / name)
-                    if file.is_file()), None)
+    if not exe:
+        # Where their installers put them. A program that was already running does not get the new PATH.
+        home = Path.home()
+        folders = {"agy": (home / ".gemini/bin", Path(os.getenv("LOCALAPPDATA") or home / "AppData/Local") / "agy/bin", home / ".local/bin"),
+                   "claude": (home / ".local/bin",), "grok": (home / ".grok/bin",)}.get(name, ())
+        exe = next((str(file) for folder in folders for file in (folder / (name + ".exe"), folder / name) if file.is_file()), None)
     if not exe:
         raise FileNotFoundError(name)
     if os.name == "nt" and exe.lower().endswith((".cmd", ".bat")):
@@ -395,12 +398,16 @@ def refresh_quota(provider, config=None):
             return f"Failed ({type(error).__name__}). Check the config file."
         if cmd is None:
             return "Disabled"
+        try:
+            command = _command(provider, cmd)
+        except FileNotFoundError:
+            # Nobody was asked, so once it is installed there is nothing to wait for.
+            return MISSING
         with _GATE:
             now, asked = time.time(), attempts()
             if 0 <= now - asked.get(provider, 0) < COOLDOWN:
                 return "Cooldown active"
             atomic_json(state_dir() / "quota/attempts.json", {**asked, provider: now})
-        command = _command(provider, cmd)
         at, pools = time.time(), _run(provider, command)
         data = {"at": at, "pools": pools}
         # A week that was used has an end.

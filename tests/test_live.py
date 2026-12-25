@@ -1251,6 +1251,25 @@ class Feed(LocalCase):
             time.sleep(.1)
             self.assertEqual({c.args[0] for c in call.call_args_list}, {"claude", "grok"})
 
+    def test_tells_whose_tool_is_missing(self):
+        (self.home / ".gemini/antigravity").mkdir(parents=True)
+        (self.home / ".gemini/antigravity/conversation_summaries.db").touch()
+        env = {**os.environ, "PYTHONPATH": str(Path(live.__file__).parents[1])}
+        with subprocess.Popen([sys.executable, "-m", "bobu", "feed"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+            try:
+                first = json.loads(child.stdout.readline())
+                self.assertEqual((first["agents"], first["missing"]), (["antigravity"], []))
+                child.stdin.write(b"refresh\n")
+                child.stdin.flush()
+                # Grok and the others are not found either, but nobody uses them here.
+                self.assertEqual(json.loads(child.stdout.readline())["missing"], ["antigravity"])
+                store.atomic_json(self.root / "config.json", {"commands": {"antigravity": None}})
+                child.stdin.write(b"refresh\n")
+                child.stdin.flush()
+                self.assertEqual(json.loads(child.stdout.readline())["missing"], [])
+            finally:
+                child.kill()
+
     def test_ends_the_quota_commands_too(self):
         script, seen = self.home / "slow.py", self.home / "pid"
         script.write_text("import os, sys, time\nopen(sys.argv[1], 'w').write(str(os.getpid()))\ntime.sleep(60)", encoding="utf-8")
@@ -1275,7 +1294,8 @@ class Feed(LocalCase):
                                   "from bobu.cli import main; main(['feed'])"],
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         try:
-            self.assertEqual(json.loads(child.stdout.readline()), {"agents": [], "rows": [], "quota": {}, "unreadable": {"state": [], "quota": []}})
+            self.assertEqual(json.loads(child.stdout.readline()),
+                             {"agents": [], "rows": [], "quota": {}, "unreadable": {"state": [], "quota": []}, "missing": []})
             child.stdin.close()
             self.assertEqual(child.wait(5), 0)
         finally:
