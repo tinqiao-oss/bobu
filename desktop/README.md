@@ -70,7 +70,7 @@ They are all in the menu, take effect at once and are kept in `%APPDATA%\dev.bob
 - **Hide task titles**, for example while you record the screen: tasks then only carry the name of the agent.
 - Start with Windows, and English or Chinese. At first it is Chinese if the display language or the region of Windows is.
 
-Apart from a logo that springs up, nothing moves while it is closed, so that it costs next to nothing, and nothing is read from the screen.
+Apart from a logo that springs up, nothing moves while it is closed. It then takes about 1% of one processor core, and at any time 90 to 130 MB of memory, most of it for the web view that draws it. Nothing is read from the screen.
 
 The logos belong to Anthropic, OpenAI, Google and xAI and only name their products. The files come from
 [lobehub/lobe-icons](https://github.com/lobehub/lobe-icons) (MIT). The sounds are `notification-success-warm` and

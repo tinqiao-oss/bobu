@@ -82,7 +82,7 @@ class Folder:
             # Two writes within one tick of the clock look the same.
             if old[0] != stamp or abs(time.time() - info.st_mtime) < 1:
                 data = read_json(path)
-                old = (stamp, self.keep(data)) if data else (None, old[1])
+                old = (stamp, self.keep(data)) if data is not None else (None, old[1])
             files[path] = old
         self.files = files
         return {path.stem: data for path, (_, data) in files.items()}
@@ -127,7 +127,11 @@ class Databases:
         version = self.versions[path], values
         if version[0] and self.answers.get((path, what), (None,))[0] == version:
             return self.answers[path, what][1]
-        database = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.2)
+        # SQLite reads a write-ahead log through two files next to the database, which are gone once nobody has it
+        # open. It would make them again and leave them there, unless it is told that nobody writes.
+        ahead = version[0] and version[0][0][0][18:19] == b"\2"
+        closed = ahead and not path.with_name(path.name + "-wal").exists()
+        database = sqlite3.connect(path.as_uri() + ("?mode=ro&immutable=1" if closed else "?mode=ro"), uri=True, timeout=0.2)
         try:
             answer = question(database, *values)
         finally:
@@ -149,6 +153,7 @@ class Claude:
     # So much is kept free for the answer and the summary: "auto" of 400,000 compacts at 367,000.
     FREE = 33_000
     WINDOW = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+    NARROW = "CLAUDE_CODE_DISABLE_1M_CONTEXT"
     # The last one is a percentage, with rules of its own.
     OTHER = ("DISABLE_COMPACT", "DISABLE_AUTO_COMPACT", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE")
 
@@ -199,7 +204,7 @@ class Claude:
         """What tells where conversations are compacted. The rest may hold keys and is not kept."""
         env, models = inside(settings, "env"), inside(settings, "modelSettings")
         return {
-            "env": {name: env[name] for name in (cls.WINDOW, *cls.OTHER) if name in env} if isinstance(env, dict) else {},
+            "env": {name: env[name] for name in (cls.WINDOW, cls.NARROW, *cls.OTHER) if name in env} if isinstance(env, dict) else {},
             "models": {name: inside(models, name, "autoCompactWindow") for name in models} if isinstance(models, dict) else {},
             "on": settings.get("autoCompactEnabled") is not False,
             "window": settings.get("autoCompactWindow"),
@@ -209,10 +214,10 @@ class Claude:
         """Where a conversation is compacted, by the rules in Claude Code's documentation. None if they do not tell."""
         known = re.match(r"claude-([a-z]+)-(\d+)(?:-(\d{1,2})(?!\d))?", str(model))
         env = {**os.environ, **settings["env"]}
-        if (not known or known[1] not in self.WIDE or not settings["on"]
-                or any(str(env.get(name, "0")) not in ("", "0", "false") for name in self.OTHER)):
+        on = lambda name: str(env.get(name, "0")) not in ("", "0", "false")
+        if not known or known[1] not in self.WIDE or not settings["on"] or any(map(on, self.OTHER)):
             return None
-        wide = (int(known[2]), int(known[3] or 0)) >= self.WIDE[known[1]]
+        wide = (int(known[2]), int(known[3] or 0)) >= self.WIDE[known[1]] and not on(self.NARROW)
         chosen = env.get(self.WINDOW), settings["models"].get(model), settings["window"]
         window = next((max(size, 100_000) for size in map(tokens, chosen) if size), 400_000 if wide else 200_000)
         # Holding more than that, it has the long window: an older model with [1m], or a long conversation that was resumed.
@@ -364,9 +369,9 @@ class Rollout:
                 self.ended = stamp
         elif kind == "token_count":
             used, window = inside(payload, "info", "last_token_usage", "total_tokens"), inside(payload, "info", "model_context_window")
-            if number(used) and number(window):
-                # What it calls the window is 95% of it, and it compacts at 90%.
-                self.context = used, window / 0.95 * 0.9
+            if number(used):
+                # What it calls the window is 95% of it, and it compacts at 90%. It does not know that of every model.
+                self.context = used, window / 0.95 * 0.9 if number(window) else None
             if not isinstance(payload.get("rate_limits"), dict):
                 return
             try:
@@ -409,10 +414,11 @@ class Codex:
     def lower(self):
         """A size at which the user wants conversations to be compacted earlier."""
         try:
-            found = re.search(r"^\s*model_auto_compact_token_limit\s*=\s*(\d[\d_]*)", (self.root / "config.toml").read_text(encoding="utf-8"), re.M)
-        except (OSError, ValueError):
+            with open_shared(self.root / "config.toml") as stream:
+                found = re.search(rb"^\s*model_auto_compact_token_limit\s*=\s*(\d[\d_]*)", stream.read(), re.M)
+        except OSError:
             return None
-        return int(found[1].replace("_", "")) if found else None
+        return int(found[1].replace(b"_", b"")) if found else None
 
     def scan(self, now):
         """Two days of files every time, two weeks and older resumed sessions now and then."""
@@ -467,7 +473,7 @@ class Codex:
             title, model = transcript.codex_title(self.root, session), item.named()
             used, line = item.context or (None, None)
             found = row("codex", session, title or untitled("Codex", item.meta.get("cwd")), state, since,
-                        in_order(subs.get(session, ())), model, (used, min(line, self.limit or line) if line else None))
+                        in_order(subs.get(session, ())), model, (used, min(filter(None, (line, self.limit)), default=None)))
             if source == "exec":
                 # The first turn begins a few seconds after the process, a resumed session is much older.
                 opened = seconds(item.meta.get("timestamp"))
@@ -627,7 +633,9 @@ class Antigravity:
                 began = self.busy[path].get(session, 0)
                 if str(modified) <= since and now - began >= SILENT or self.copied(path, session):
                     continue
-                busy = busy and not self.killed(path.parent, session)
+                # Whatever it did or asked, nobody waits for it any more.
+                if busy and self.killed(path.parent, session):
+                    continue
                 # Go writes nanoseconds, which datetime rejects before Python 3.11.
                 modified, asked = (seconds(f"{str(v)[:19]}+00:00") for v in (modified, asked))
                 # An older conversation that goes on is busy at once, but keeps its old times for a while.
@@ -999,8 +1007,14 @@ class Live:
 
     def agents(self):
         """The agents that were ever used on this computer."""
-        return [source.name for source in self.sources
-                if hasattr(source, "present") and source.name not in self.hidden and source.present()]
+        found = []
+        for source in self.sources:
+            try:
+                if hasattr(source, "present") and source.name not in self.hidden and source.present():
+                    found.append(source.name)
+            except OSError:
+                pass  # Nobody may look into its folder.
+        return found
 
     def unreadable(self, now):
         """Agents whose files have looked unfamiliar for a while. One read may just catch a write halfway."""

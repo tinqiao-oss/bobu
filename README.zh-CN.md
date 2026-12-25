@@ -11,8 +11,8 @@ Windows 桌面上的一个小窗，一眼看清哪个编程智能体在等你、
 - **四家放在一起看**：Claude Code、OpenAI Codex、Google Antigravity 和 Grok Build，连同它们的子智能体。
 - **这周够不够用**：每条额度上的刻度，是离重置还剩多少时间。超出刻度的绿色是富余，刻度前面的黄色是用快了的部分。
 - **对话有多长了**：每个任务都写着用了多少上下文，圆环满了就会自动压缩。
-- **不打扰，也不外传**：不装钩子，不改这些工具的配置，不读登录凭据，不向外发送任何数据。
-- **很轻**：收起时不动，只有某家开始跑时图标弹一下。有四种风格，深色浅色都有，支持中文和英文。
+- **不打扰，也不外传**：不装钩子，不改这些工具的配置，不读登录凭据，自己不向外发送数据。
+- **收起时很安静**：只有某家开始跑时图标弹一下，处理器约占一个核心的 1%。有四种风格，深色浅色都有，支持中文和英文。
 
 ![四种风格：简洁、仪表、刘海、圆片](docs/styles.zh.png)
 
@@ -110,7 +110,7 @@ Codex 通过 `codex app-server` 查询，Antigravity 用 `agy usage --json`，Gr
 
 ## 隐私
 
-Bobu 不读取登录凭据，自己也不向外发送数据。它会读上面说的那些文件，包括对话记录，但只取标题（没有标题时用文件夹名）、子智能体的任务说明、型号、时间、状态、额度和上下文的大小。为了查出命令是谁启动的，它会看正在运行的进程的名字、启动时间和父进程。标题可能透露任务主题，可以在桌面小窗的[设置](desktop/README.zh-CN.md#设置)里隐藏；在那里关掉的智能体完全不读。Claude Code 的 `settings.json` 里可能有密钥：Bobu 会打开这个文件，但只留下和自动压缩有关的几项。
+Bobu 不读取登录凭据，自己也不向外发送数据。它会读上面说的那些文件，包括对话记录，但只取标题（没有标题时用文件夹名）、子智能体的任务说明、型号、时间、状态、额度和上下文的大小。为了查出命令是谁启动的，它会看正在运行的进程的名字、启动时间和父进程。标题可能透露任务主题，可以在桌面小窗的[设置](desktop/README.zh-CN.md#设置)里隐藏；在那里关掉的智能体完全不读。Claude Code 的 `settings.json` 和 Codex 的 `config.toml` 里可能有密钥：Bobu 会打开这两个文件，但只留下和自动压缩有关的几项。
 
 本地目录里保存最近一次的额度和查询时间、可选的 `config.json`，以及其他程序放进来的任务文件。位置是 Windows 的 `%LOCALAPPDATA%\bobu`、macOS 的 `~/Library/Application Support/bobu` 和 Linux 的 `~/.local/state/bobu`（或 `XDG_STATE_HOME` 里），可用 `BOBU_HOME` 更改。
 
@@ -118,6 +118,6 @@ Bobu 不读取登录凭据，自己也不向外发送数据。它会读上面说
 
 运行 `python -m pytest`，在 `desktop` 里运行 `cargo test`。测试使用独立的主目录和模拟的查询结果。
 
-`python installer/build.py` 生成安装包，需要 [Rust](https://rustup.rs) 和 [Inno Setup 6](https://jrsoftware.org/isdl.php)，运行这个脚本的 Python 会被打包进去。推送 `v0.2.0` 这样的标签，GitHub 就会打包并准备好一个版本。
+`python installer/build.py` 生成安装包，需要 [Rust](https://rustup.rs) 和 [Inno Setup 6](https://jrsoftware.org/isdl.php)，运行这个脚本的 Python 会被打包进去。推送 `v0.2.0` 这样的标签，GitHub 就会打包并准备好一个版本。`python docs/record.py` 重新生成上面的动图和截图。
 
 采用 [MIT 许可证](LICENSE)。Bobu 与 Anthropic、OpenAI、Google 和 xAI 没有关系，使用它们的名字和图标只是为了说明指的是哪个产品。

@@ -5,6 +5,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import unittest
 from pathlib import Path
 from unittest.mock import patch
 
@@ -335,6 +336,34 @@ class AntigravitySessions(LocalCase):
             with lock.open("r+b") as stream:
                 msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
                 self.assertEqual(states(), ["running"])
+
+    @unittest.skipUnless(os.name == "nt", "Only Windows tells")
+    def test_a_command_that_was_killed_while_it_asked(self):
+        self.add("antigravity-cli", ("run", "", "", 5, 80, "", 1), ("child", "", "", 5, 80, "other", 1), ("other", "", "", 5, 80))
+        for sid, steps in {"run": ((15, 3), (132, 9)), "child": ((132, 2),), "other": ((15, 3),)}.items():
+            self.steps(sid, *steps, name="antigravity-cli")
+        rows = lambda: [(r["id"][12:], r["state"], len(r.get("subs", ()))) for r in live.Antigravity().rows(NOW)]
+        self.assertEqual(rows(), [("run", "waiting", 0), ("other", "done", 1)])
+        for sid in ("run", "child"):
+            lock = self.home / f".gemini/antigravity-cli/presence/{sid}.lock"
+            lock.parent.mkdir(exist_ok=True)
+            lock.touch()
+        self.assertEqual(rows(), [("other", "done", 0)])
+
+    def test_reading_leaves_nothing_behind(self):
+        """A database that nobody has open has no write-ahead log, and must not get one."""
+        self.add("antigravity", ("a", "", "", 90, 200))
+        self.steps("a", (15, 3))
+        folder = self.home / ".gemini/antigravity"
+        for path in list(folder.glob("**/*.db")):
+            database = sqlite3.connect(path)
+            database.execute("PRAGMA journal_mode = wal")
+            database.close()
+        files = lambda: {path: path.read_bytes() for path in folder.glob("**/*") if path.is_file()}
+        before = files()
+        self.assertEqual(len(before), 2)
+        self.assertEqual([r["state"] for r in live.Antigravity().rows(NOW)], ["done"])
+        self.assertEqual(files(), before)
 
     def test_a_question_stays_until_it_is_answered(self):
         self.add("antigravity", ("asks", "Old question", "", 4000, 4100), ("works", "Silent", "", 4000, 4100, "", 1),
@@ -945,6 +974,8 @@ class Context(LocalCase):
                 ("claude-opus-5-6", 50000, {"autoCompactWindow": 200000, "modelSettings": {"claude-opus-5-6": {"autoCompactWindow": 1000000}}}, 967000),
                 ("claude-opus-5-6", 50000, {"autoCompactWindow": 200000, "env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "500k"}}, 467000),
                 ("claude-opus-4-6", 50000, {"autoCompactWindow": 500000}, 167000),
+                ("claude-opus-5-6", 50000, {"env": {"CLAUDE_CODE_DISABLE_1M_CONTEXT": "1"}}, 167000),
+                ("claude-opus-5-6", 50000, {"autoCompactWindow": 500000, "env": {"CLAUDE_CODE_DISABLE_1M_CONTEXT": "1"}}, 167000),
                 ("claude-opus-5-6", 50000, {"autoCompactEnabled": False}, None),
                 ("claude-opus-5-6", 50000, {"env": {"DISABLE_AUTO_COMPACT": "1"}}, None),
                 ("claude-opus-5-6", 50000, {"env": [], "modelSettings": 1, "autoCompactWindow": "auto"}, 367000),
@@ -958,6 +989,11 @@ class Context(LocalCase):
                     "modelSettings": {"claude-opus-5-6": {"other": "secret"}}}
         self.assertEqual(self.claude(self.answer(50000), settings=settings, reader=reader)["line"], 467000)
         self.assertNotIn("secret", str(reader.settings.files))
+
+    def test_settings_that_were_emptied(self):
+        reader = live.Claude()
+        self.assertNotIn("line", self.claude(self.answer(50000), settings={"autoCompactEnabled": False}, reader=reader))
+        self.assertEqual(self.claude(self.answer(50000), settings={}, reader=reader)["line"], 367000)
 
     def test_codex(self):
         folder = self.home / time.strftime(".codex/sessions/%Y/%m/%d", time.localtime(NOW))
@@ -974,8 +1010,13 @@ class Context(LocalCase):
         info = {"total_token_usage": {"total_tokens": 900000}, "last_token_usage": {"total_tokens": 121400}, "model_context_window": 258400}
         self.assertIsNone(context())
         self.assertEqual(context(info, None), {"used": 121000, "line": 245000})
+        # It knows no window for models of others.
+        unknown = {"last_token_usage": {"total_tokens": 41000}, "model_context_window": None}
+        self.assertEqual(context(unknown), {"used": 41000})
+        self.assertEqual(context(info, unknown), {"used": 41000})
         (self.home / ".codex/config.toml").write_text('model = "x"\nmodel_auto_compact_token_limit = 200_000\n', encoding="utf-8")
         self.assertEqual(context(info), {"used": 121000, "line": 200000})
+        self.assertEqual(context(unknown), {"used": 41000, "line": 200000})
 
     def test_antigravity(self):
         def number(key, value):
@@ -1120,6 +1161,9 @@ class Feed(LocalCase):
         state, _ = feed.snapshot(live.Live(), NOW)
         self.assertEqual({k: v["left"] for k, v in state["quota"].items()},
                          {"codex": 5, "antigravity": 1, "antigravity_claude": 2})
+        reader = live.Live()
+        reader.hidden = ["antigravity"]
+        self.assertEqual(list(feed.snapshot(reader, NOW)[0]["quota"]), ["codex"])
 
     def test_lists_only_the_agents_in_use(self):
         reader = live.Live()
@@ -1134,6 +1178,11 @@ class Feed(LocalCase):
             (self.home / sessions).mkdir(parents=True)
             self.assertEqual(reader.agents(), ["claude", "codex", "antigravity", "grok"])
             shutil.rmtree(self.home / ".grok")
+
+    def test_a_folder_that_nobody_may_look_into(self):
+        (self.home / ".claude/projects").mkdir(parents=True)
+        with patch.object(live.Codex, "present", side_effect=PermissionError):
+            self.assertEqual(live.Live().agents(), ["claude"])
 
     def test_the_running_come_before_the_finished(self):
         reader, states = live.Live(), ("done", "running", "stopped", "failed", "waiting", "lost")

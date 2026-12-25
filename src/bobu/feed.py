@@ -43,7 +43,7 @@ def refresh(quotas, now, hidden=(), config=None):
 
 def snapshot(live, now):
     rows = live.rows(now)
-    quotas = merge(read_quotas(), live.codex.week, now)
+    quotas = {name: found for name, found in merge(read_quotas(), live.codex.week, now).items() if name not in live.hidden}
     return {
         "agents": live.agents(),
         "rows": rows,
