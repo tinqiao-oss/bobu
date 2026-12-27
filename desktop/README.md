@@ -16,8 +16,8 @@ Quotas are refreshed through the official command-line tools when the island sta
 every half hour, and only if they are more than ten minutes old.
 
 Every quota is drawn the same way, as a bar or as a ring. The tick shows how much of the week is left. White (black on a
-light ground) is the quota left for it, green beyond the tick is spare, and yellow before the tick was used up faster than
-the week passes: at this pace the quota runs out before it resets. The Claude quota that hangs on Antigravity is its
+light ground) is the quota left for it, green beyond the tick is spare, and a thin yellow line before the tick is what is
+already gone, used up faster than the week passes: at this pace the quota runs out before it resets. The Claude quota that hangs on Antigravity is its
 separate pool for Claude and GPT models.
 
 When the 5-hour limit of a quota is used up, the open panel draws what is left of the week broken and grey, since it

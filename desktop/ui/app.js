@@ -213,11 +213,11 @@ function blocked(pool) {
   return short && short.left === 0 && wait > 0 ? wait : 0;
 }
 
-// What is left cut into dashes with the same rhythm across colours. What was used too fast stays whole.
+// What is left cut into dashes with the same rhythm across colours. The line for what was used too fast stays whole.
 function dashed(parts, on, period) {
   const out = [];
   for (const [cls, from, to] of parts) {
-    if (cls === 'fast') { out.push([cls, from, to]); continue; }
+    if (cls === 'gap') { out.push([cls, from, to]); continue; }
     for (let k = Math.floor(from / period) * period; k < to; k += period) {
       const a = Math.max(from, k), b = Math.min(to, k + on);
       if (b - a >= 0.4) out.push([cls, a, b]);
@@ -227,11 +227,12 @@ function dashed(parts, on, period) {
 }
 
 // The quota left, the same everywhere: white is what is left for the rest of the week, green what is spare on
-// top of that, yellow what was used up faster than the week passes. The tick is how much of the week is left.
+// top of that. A thin yellow line is what was used up faster than the week passes: it is gone, so it must not look
+// like something left. The tick is how much of the week is left.
 // While its 5-hour limit is used up, what is left of the week is broken and grey: it cannot be had until then.
 function meter(pool, round, inPill) {
   const left = pool?.left ?? 0, time = weekLeft(pool), held = !inPill && blocked(pool);
-  let parts = [['', 0, Math.min(left, time)], ['spare', time, left], ['fast', left, time]].filter(([, from, to]) => to - from >= 0.5);
+  let parts = [['', 0, Math.min(left, time)], ['spare', time, left], ['gap', left, time]].filter(([, from, to]) => to - from >= 0.5);
   // On, then off, in percent of the whole. The short bars of the dial take longer ones, or they blur into its scale.
   if (held) parts = round ? dashed(parts, 4, 6) : look === 'dial' ? dashed(parts, 6, 10) : dashed(parts, 3, 5);
   if (round) {

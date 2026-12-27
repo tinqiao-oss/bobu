@@ -42,6 +42,8 @@ ul { list-style: none; }
 .bar i { position: absolute; height: 100%; border-radius: 2px; background: var(--ink); }
 .bar .spare { background: var(--spare); }
 .bar .fast { background: var(--fast); }
+/* Already gone: a thin line up to the tick, where what is left is thick. */
+.bar .gap { top: 1px; height: calc(100% - 2px); border-radius: 0; background: var(--fast); }
 /* How much of the week is left. */
 .bar b { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--ink); box-shadow: 0 0 0 1.5px var(--cut); }
 .ring { display: block; overflow: visible; transform: rotate(-90deg); }
@@ -49,11 +51,12 @@ ul { list-style: none; }
 .ring .track { stroke: var(--track); }
 .ring .spare { stroke: var(--spare); }
 .ring .fast { stroke: var(--fast); }
+.ring .gap { stroke: var(--fast); stroke-width: 1; }
 .ring .cut, .ring .tick { stroke-width: 5; }
 .ring .cut { stroke: var(--cut); }
 /* Its 5-hour limit is used up: what is left of the week cannot be had for now. */
-.bar.held i:not(.fast) { background: var(--soft); }
-.ring.held circle:not(.track, .cut, .tick, .fast) { stroke: var(--soft); }
+.bar.held i:not(.gap) { background: var(--soft); }
+.ring.held circle:not(.track, .cut, .tick, .gap) { stroke: var(--soft); }
 
 /* The pill. */
 #pill { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }

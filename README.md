@@ -9,7 +9,7 @@ A small island on the Windows desktop. It shows which coding agent is waiting fo
 ![The closed island lights up when Claude begins to work, shows that Antigravity waits, and opens into a panel with the tasks and quotas](docs/bobu.en.gif)
 
 - **Claude Code, OpenAI Codex, Google Antigravity and Grok Build** in one place, with their subagents.
-- **Will the week last?** The tick on each quota is the time left until it resets. Green beyond it is spare. Yellow before it was used up too fast.
+- **Will the week last?** The tick on each quota is the time left until it resets. Green beyond it is spare. A thin yellow line before it is what was used up too fast.
 - **Is the conversation getting long?** Each task shows how many tokens it holds. When its ring is full, the agent compacts the conversation.
 - **Keeps to itself.** It installs no hooks, changes no agent configuration, reads no login credentials and sends nothing anywhere itself.
 - **Quiet.** While it is closed nothing moves, except that a logo springs up once when its agent begins, and it takes about 1% of one processor core. Four styles, dark and light, English and Chinese.
