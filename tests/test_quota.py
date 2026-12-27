@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from bobu import cli, doctor, feed, live, quota, store
+from bobu import cli, doctor, feed, live, proc, quota, store
 from support import LocalCase
 
 
@@ -432,13 +432,31 @@ for method in ("initialize", "initialized", "account/rateLimits/read"):
         with patch.object(quota, "binary", return_value=["agy", "usage", "--json"]), \
                 patch("subprocess.Popen") as spawn, patch.object(quota, "stop_tree") as stop:
             child = spawn.return_value.__enter__.return_value
-            child.communicate.side_effect = subprocess.TimeoutExpired("agy", 15)
+            child.wait.side_effect = subprocess.TimeoutExpired("agy", 15)
             with self.assertRaises(subprocess.TimeoutExpired):
                 quota.request("antigravity")
-            child.communicate.assert_called_once_with(timeout=60)
+            child.wait.assert_called_once_with(timeout=60)
             if os.name == "nt":
                 self.assertEqual(spawn.call_args.kwargs["creationflags"], subprocess.CREATE_NO_WINDOW)
             stop.assert_called_once_with(child)
+
+    def test_what_a_command_leaves_running_does_not_hold_it_up(self):
+        seen, end = self.home / "pid", self.home / "end"
+        left = ("import os, sys, time\nuntil = time.time() + 15\n"
+                "while time.time() < until and not os.path.exists(sys.argv[1]): time.sleep(.05)")
+        program = ("import subprocess, sys\n"
+                   f"child = subprocess.Popen([sys.executable, '-I', '-S', '-c', {left!r}, {str(end)!r}])\n"
+                   f"open({str(seen)!r}, 'w').write(str(child.pid))\n"
+                   "print('Current week (all models): 40% used')")
+        try:
+            with script(program):
+                self.assertEqual(quota.request("claude"), {"claude": {"left": 60, "resets": None}})
+            self.assertIsNotNone(proc.process_started_at(int(seen.read_text())))
+        finally:
+            end.touch()
+            until = time.time() + 20
+            while time.time() < until and proc.process_started_at(int(seen.read_text())):
+                time.sleep(0.05)
 
     def test_single_flight(self):
         started, release = threading.Event(), threading.Event()

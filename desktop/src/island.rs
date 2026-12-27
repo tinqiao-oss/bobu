@@ -216,7 +216,7 @@ pub struct Island {
     over: Option<(f64, f64)>,
     /// The button that is down went down on the island.
     held: bool,
-    /// Just dropped: it stays a pill until the cursor has left it.
+    /// Just dropped, or closed by the shortcut: it stays a pill until the cursor has left it.
     stay: bool,
 }
 
@@ -364,6 +364,7 @@ impl Island {
         if close {
             self.dwell = None;
             self.view = self.resting(i);
+            self.stay = i.toggled;
             // What is in the pill may have changed how long it is.
             if self.center != self.place.center(self.pill, &self.screen) {
                 self.motion = Motion::Settling { from: self.center, since: now };
@@ -583,6 +584,21 @@ mod tests {
         d.toggle();
         d.wait(8100);
         assert_eq!(d.isl.view, View::Pill);
+    }
+
+    #[test]
+    fn closed_by_the_shortcut_it_stays_closed_under_the_cursor() {
+        let mut d = Desk::new();
+        assert_eq!(d.at(2560.0, 36.0, 400), View::Open);
+        d.toggle();
+        assert_eq!(d.at(2560.0, 36.0, 1000), View::Pill);
+        assert_eq!(d.at(2560.0, 600.0, 100), View::Pill);
+        assert_eq!(d.at(2560.0, 36.0, 400), View::Open);
+        // Where it goes away while nothing is going on, it still does.
+        d.input.idle = true;
+        d.toggle();
+        assert_eq!(d.isl.view, View::Hidden);
+        assert_eq!(d.at(2560.0, 36.0, 1000), View::Hidden);
     }
 
     #[test]

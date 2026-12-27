@@ -71,7 +71,7 @@ const TEXT = {
     old: (hours) => (hours < 36 ? `${hours} 小时前` : `${Math.round(hours / 24)} 天前`),
     left: '本周额度还剩', resets: '离重置', running: '进行中', idle: '空闲', task: '任务',
     tasks: (n) => `${n} 个任务正在运行`, none: '当前没有任务', more: (n) => `还有 ${n} 个`,
-    noData: '没有数据', offline: '没连上 bobu', noAgents: '没有找到支持的智能体',
+    noData: '没有数据', unsure: '读不到状态', offline: '没连上 bobu', noAgents: '没有找到支持的智能体',
     state: '状态', quota: '额度', and: '和', comma: '、', unreadable: (what) => `读不到 ${what}，格式可能变了`,
     taken: (keys) => `快捷键 ${keys} 被占用，可在右键菜单里换`, agy: '装上命令行工具 agy 才能看额度',
   },
@@ -81,7 +81,7 @@ const TEXT = {
     old: (hours) => (hours < 36 ? `${hours} h ago` : `${Math.round(hours / 24)} d ago`),
     left: 'Left this week', resets: 'Resets in', running: 'Running', idle: 'Idle', task: 'Task',
     tasks: (n) => (n === 1 ? '1 task running' : `${n} tasks running`), none: 'Nothing running', more: (n) => `${n} more`,
-    noData: 'No data', offline: 'Not connected to bobu', noAgents: 'No agent found',
+    noData: 'No data', unsure: 'Status unknown', offline: 'Not connected to bobu', noAgents: 'No agent found',
     state: 'status', quota: 'quota', and: '/', comma: ', ', unreadable: (what) => `Can’t read ${what} (new format?)`,
     taken: (keys) => `${keys} is taken; right-click to change it`, agy: 'Quota needs the agy command-line tool',
   },
@@ -332,6 +332,8 @@ function render({ edge, data, lang, hidden, taken }) {
   if (data) for (const k of agents) light(k, running.some((r) => agentOf(r) === k), performance.now());
   const top = rows.find((r) => r.state !== 'running');
   const state = top?.state ?? 'calm';
+  // One that cannot be read may be running.
+  const unsure = agents.some((k) => data?.unreadable?.state?.includes(k));
 
   const tall = edge === 'left' || edge === 'right', units = $('agents');
   $('pill').className = tall ? 'tall' : '';
@@ -347,9 +349,9 @@ function render({ edge, data, lang, hidden, taken }) {
   label.className = state;
   const who = top && agentOf(top);
   label.replaceChildren(...(top ? [who ? logo(who) : el('i', `dot ${state}`)] : []), !data ? t.noData
-    : top ? `${top.by || (who ? '' : t.task)} ${t.states[state]} · ${ago(top.since)}` : running.length ? t.running : t.idle);
+    : top ? `${top.by || (who ? '' : t.task)} ${t.states[state]} · ${ago(top.since)}` : running.length ? t.running : unsure ? t.noData : t.idle);
   $('title').textContent = !data ? t.offline : top ? top.title || nameOf(top)
-    : running.length ? t.tasks(running.length) : used.length ? t.none : t.noAgents;
+    : running.length ? t.tasks(running.length) : unsure ? t.unsure : used.length ? t.none : t.noAgents;
 
   const rest = rows.filter((r) => r !== top);
   const note = notices(agents, data?.unreadable, taken), lines = 3 - note.length;

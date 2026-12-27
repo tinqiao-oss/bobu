@@ -199,6 +199,7 @@ h1 { font-size: 27px; line-height: 36px; font-weight: 600; margin: 8px 0 28px; w
   .agent .bar b { top: -2px; bottom: -2px; box-shadow: 0 0 0 1px var(--cut); }
   .count { top: -4px; right: -7px; }
   .agent .dot { top: -2px; bottom: auto; }
+  .count + .dot { right: auto; left: -2px; }
   .busy { gap: 11px; border-radius: 9px; padding: 2px 8px 2px 4px; }
   .tall .busy { padding: 4px 2px 5px; }
   /* Next to the logo there is room to say it. */

@@ -785,7 +785,8 @@ class Grok2(Turn):
     def update(self):
         self.title = clean((read_json(self.folder / "meta.json") or {}).get("title"))
         try:
-            self.model = transcript.model_name((self.folder / "grok-session-model").read_text(encoding="utf-8")[:99].strip())
+            with open_shared(self.folder / "grok-session-model") as stream:
+                self.model = transcript.model_name(stream.read(99).decode("utf-8").strip())
         except (OSError, ValueError):
             self.model = None
         turn = self.turns.get(self.folder.name) or Turn()
@@ -831,7 +832,8 @@ class Grok2(Turn):
 
     def odd(self):
         try:
-            asked = seconds((self.folder / "grok-last-active-at").read_text(encoding="utf-8")[:19] + "+00:00")
+            with open_shared(self.folder / "grok-last-active-at") as stream:
+                asked = seconds(stream.read(19).decode("utf-8") + "+00:00")
         except (OSError, ValueError):
             return False
         return bool(not self.state and asked and asked > self.turns.first + 5)

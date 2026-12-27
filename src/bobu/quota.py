@@ -12,8 +12,10 @@ import shutil
 import signal
 import stat
 import subprocess
+import tempfile
 import threading
 import time
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 
@@ -339,11 +341,11 @@ def stop_all():
         thread.join()
 
 
-def _start(command, env):
+def _start(command, env, output):
     with _GATE:
         if _RUNNING is None:
             raise OSError("This program ends")
-        process = subprocess.Popen(command, cwd=state_dir(), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        process = subprocess.Popen(command, cwd=state_dir(), env=env, stdin=subprocess.PIPE, stdout=output,
                                    stderr=subprocess.DEVNULL, start_new_session=os.name != "nt",
                                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
         _RUNNING.add(process)
@@ -359,25 +361,30 @@ def _run(provider, command):
     # would make it act as part of the session that started us.
     state_dir().mkdir(parents=True, exist_ok=True)
     env = {k: v for k, v in os.environ.items() if k == "CLAUDE_CONFIG_DIR" or not k.startswith("CLAUDE")}
-    process = _start(command, env)
-    try:
-        with process as opened:
-            return _answer(provider, opened)
-    finally:
-        with _GATE:
-            if _RUNNING is not None:
-                _RUNNING.discard(process)
-
-
-def _answer(provider, process):
-    if provider != "codex":
+    # A pipe stays open as long as anything the command left running, so only a conversation gets one.
+    with nullcontext(subprocess.PIPE) if provider == "codex" else tempfile.TemporaryFile(dir=state_dir()) as output:
+        process = _start(command, env, output)
         try:
-            raw, _ = process.communicate(timeout=60)
+            with process as opened:
+                return _answer(provider, opened, output)
+        finally:
+            with _GATE:
+                if _RUNNING is not None:
+                    _RUNNING.discard(process)
+
+
+def _answer(provider, process, output):
+    if provider != "codex":
+        process.stdin.close()
+        try:
+            process.wait(timeout=60)
         except subprocess.TimeoutExpired:
             stop_tree(process)
             raise
         if process.returncode:
             raise ValueError("Usage command failed")
+        output.seek(0)
+        raw = output.read()
         if provider == "claude":
             return understand(parse_claude, raw.decode("utf-8", "replace"))
         parse = parse_grok if provider == "grok" else parse_antigravity
