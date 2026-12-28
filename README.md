@@ -118,10 +118,6 @@ Start each command with an absolute path to an executable. On Windows, use an ex
 
 `{"commands":{"claude":null}}` keeps Claude quota off even from the tray and hides the panel hint. Antigravity's separate Claude pool is unaffected.
 
-**Optional prompt for Codex, Antigravity or Grok** (use a different agent from Claude)
-
-> Help me draft a Bobu `config.json` entry for a Windows wrapper that sets the proxy for Claude Code alone and forwards Bobu's arguments. Advice and a draft only. Don't edit files, run `claude` to test, or change system proxy or firewall rules. Never ask me to paste proxy passwords or include them in the draft.
-
 ## Privacy
 
 Bobu never reads login credentials and sends nothing anywhere itself. It reads the files above, conversations included, and takes from them only titles (the name of the folder where there is none), what subagents were started for, models, times, states, quotas and the size of the context. To find out who started a command, it looks at the names, start times and parents of running processes. A title can reveal what a task is about; the island can [hide them](desktop/README.md#settings). An agent that is switched off there is not read at all. The `settings.json` of Claude Code and the `config.toml` of Codex may hold keys: Bobu opens them, but keeps only the few values that tell when a conversation is compacted.

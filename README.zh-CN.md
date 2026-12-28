@@ -118,10 +118,6 @@ Codex 通过 `codex app-server` 查询，Antigravity 用 `agy usage --json`，Gr
 
 写入 `{"commands":{"claude":null}}` 后，托盘菜单也无法开启 Claude 额度查询，面板上的提示会消失。Antigravity 提供的那份 Claude 额度不受影响。
 
-**可选提示词，交给 Codex、Antigravity 或 Grok（请勿交给 Claude）**
-
-> 帮我起草 Bobu 的 `config.json` 配置，让 Windows 包装脚本只给 Claude Code 设置代理，并原样转发 Bobu 传入的参数。只提供建议和草稿，不要修改文件，不要运行 `claude` 测试，不要修改系统代理或防火墙规则。不要让我粘贴代理密码，也不要把密码写进草稿。
-
 ## 隐私
 
 Bobu 不读取登录凭据，自己也不向外发送数据。它会读上面说的那些文件，包括对话记录，但只取标题（没有标题时用文件夹名）、子智能体的任务说明、型号、时间、状态、额度和上下文的大小。为了查出命令是谁启动的，它会看正在运行的进程的名字、启动时间和父进程。标题可能透露任务主题，可以在桌面小窗的[设置](desktop/README.zh-CN.md#设置)里隐藏；在那里关掉的智能体完全不读。Claude Code 的 `settings.json` 和 Codex 的 `config.toml` 里可能有密钥：Bobu 会打开这两个文件，但只留下和自动压缩有关的几项。
