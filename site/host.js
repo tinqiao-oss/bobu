@@ -123,7 +123,7 @@
   function finish() { film.forEach(clearTimeout); film = []; if (scene.tasks.length < 3) { scene.tasks = [0, 1, 2]; update(); } }
 
   addEventListener('pointermove', (e) => {
-    if (e.pointerType !== 'touch' || pressed) cursor = [e.clientX, e.clientY];
+    if (e.pointerType !== 'touch' || pressed || motion?.drag) cursor = [e.clientX, e.clientY];
     if (pressed && Math.hypot(cursor[0] - pressed[0], cursor[1] - pressed[1]) >= DRAG_START * scale) {
       // Small, it is easy to find a place for. Taken beside the pill, its middle comes to the cursor.
       const grab = [0, 1].map((i) => (pressed[i] - center[i]) / scale), on = has(around(center, shape(place.edge), scale), pressed);
