@@ -1,5 +1,6 @@
 """What works here and what does not, to go with a bug report. It names no titles, folders or accounts."""
 
+import os
 import platform
 import sys
 import time
@@ -39,6 +40,8 @@ def report(config=None):
         if since := unreadable_since(name):
             parts.append(f"answer not understood {ago(since, now)}")
         parts.append(f"command: {command_kind(name, config)}")
+        if name == "claude" and os.environ.get("BOBU_CLAUDE_QUOTA") == "0":
+            parts.append("quota checks off")
         lines.append(f"{name}: " + "; ".join(parts))
     if own := Counter(row["state"] for row in rows if row["source"] == "run"):
         lines.append("reported runs: " + ", ".join(f"{n} {state}" for state, n in own.items()))

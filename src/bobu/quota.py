@@ -276,6 +276,40 @@ def command_kind(provider, config=None):
         return "not found"
 
 
+def claude_check(config=None):
+    """Only local hints for the confirmation dialog. Never return a command or a proxy value."""
+    try:
+        cmd = _override("claude", config)
+    except (OSError, ValueError, RecursionError):
+        command = "invalid"
+    else:
+        if cmd is None:
+            command = "disabled"
+        elif cmd:
+            command = "config"
+        else:
+            try:
+                _command("claude", cmd)
+                command = "default"
+            except FileNotFoundError:
+                command = "missing"
+
+    proxy = "none"
+    for key in ("https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"):
+        if value := os.environ.get(key, "").strip():
+            if re.match(r"socks[a-z0-9]*://", value, re.I):
+                proxy = "socks"
+            elif key.lower() != "all_proxy":
+                proxy = "http"
+            break
+
+    bypass = os.environ.get("no_proxy") or os.environ.get("NO_PROXY") or ""
+    domains = {"*", "anthropic.com", ".anthropic.com", "*.anthropic.com", "api.anthropic.com",
+               "claude.ai", ".claude.ai", "*.claude.ai"}
+    hosts = (re.sub(r"^([^:]+):\d+$", r"\1", entry) for entry in re.split(r"[,\s]+", bypass.lower()))
+    return {"command": command, "proxy": proxy, "no_proxy_bypass": any(host in domains for host in hosts)}
+
+
 def binary(provider, config=None):
     return _command(provider, _override(provider, config))
 

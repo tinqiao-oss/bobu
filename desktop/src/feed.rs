@@ -30,9 +30,10 @@ fn standard() -> Vec<String> {
 }
 
 /// Without a window, and not to read the hidden agents, not even at the start.
-fn quiet(command: &[String], hidden: &[&str]) -> Command {
+fn quiet(command: &[String], hidden: &[&str], claude_quota: bool) -> Command {
     let mut quiet = Command::new(&command[0]);
-    quiet.args(&command[1..]).env("BOBU_HIDDEN", hidden.join(" ")).creation_flags(CREATE_NO_WINDOW);
+    quiet.args(&command[1..]).env("BOBU_HIDDEN", hidden.join(" "))
+        .env("BOBU_CLAUDE_QUOTA", if claude_quota { "1" } else { "0" }).creation_flags(CREATE_NO_WINDOW);
     quiet
 }
 
@@ -66,12 +67,30 @@ fn command(config: &Option<PathBuf>) -> Option<Vec<String>> {
     command
 }
 
-/// What `bobu doctor` says, run the same way as the feed.
-pub fn doctor(config: &Option<PathBuf>, hidden: &[&str]) -> String {
-    let Some(mut command) = command(config) else { return "The command of the feed is invalid.".into() };
-    let Some(action) = command.iter_mut().skip(1).find(|a| *a == "feed") else { return "The feed has a command of its own.".into() };
-    *action = "doctor".into();
-    match quiet(&command, hidden).stdin(Stdio::null()).output() {
+/// Keep the feed's interpreter and any required --config argument.
+fn diagnostic(config: &Option<PathBuf>, action: &str, hidden: &[&str], claude_quota: bool) -> Result<Command, &'static str> {
+    let mut args = command(config).ok_or("The command of the feed is invalid.")?;
+    let name = args.iter_mut().skip(1).find(|a| *a == "feed").ok_or("The feed has a command of its own.")?;
+    *name = action.into();
+    let mut cmd = quiet(&args, hidden, claude_quota);
+    cmd.stdin(Stdio::null());
+    Ok(cmd)
+}
+
+pub fn claude_check(config: &Option<PathBuf>, hidden: &[&str], claude_quota: bool) -> Option<Value> {
+    let out = diagnostic(config, "claude-check", hidden, claude_quota).ok()?.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    serde_json::from_slice(&out.stdout).ok()
+}
+
+pub fn doctor(config: &Option<PathBuf>, hidden: &[&str], claude_quota: bool) -> String {
+    let mut cmd = match diagnostic(config, "doctor", hidden, claude_quota) {
+        Ok(cmd) => cmd,
+        Err(reason) => return reason.into(),
+    };
+    match cmd.output() {
         Ok(out) => String::from_utf8_lossy(if out.status.success() { &out.stdout } else { &out.stderr }).trim().replace('\r', ""),
         Err(e) => format!("It could not be started: {e}"),
     }
@@ -95,13 +114,17 @@ impl Feed {
     }
 
     fn run(&self, command: &[String], first: bool) {
-        let hidden = self.settings.lock().unwrap().hidden.clone();
-        let child = quiet(command, &hidden).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+        // A change made during startup must reach the new feed.
+        let mut input = self.input.lock().unwrap();
+        let settings = self.settings.lock().unwrap().clone();
+        let child = quiet(command, &settings.hidden, settings.claude_quota)
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
         let mut child = match child {
             Ok(child) => child,
             Err(e) => return note(&format!("could not start the feed: {e}")),
         };
-        *self.input.lock().unwrap() = child.stdin.take();
+        *input = child.stdin.take();
+        drop(input);
         let errors = BufReader::new(child.stderr.take().unwrap());
         std::thread::spawn(move || {
             for line in errors.split(b'\n').map_while(Result::ok) {
@@ -137,6 +160,11 @@ impl Feed {
         self.tell(&format!("hide {hidden}\nrefresh\n"));
     }
 
+    pub fn claude_quota_changed(&self) {
+        let enabled = self.settings.lock().unwrap().claude_quota;
+        self.tell(if enabled { "claude-quota on\nrefresh\n" } else { "claude-quota off\n" });
+    }
+
     fn tell(&self, lines: &str) {
         if let Some(input) = self.input.lock().unwrap().as_mut() {
             let _ = input.write_all(lines.as_bytes()).and_then(|_| input.flush());
@@ -162,6 +190,26 @@ mod tests {
         let default = Some(vec!["bobu".into(), "feed".into()]);
         assert_eq!(command(&None), default);
         assert_eq!(command(&Some("target/missing-feed-config.json".into())), default);
+    }
+
+    #[test]
+    fn claude_check_uses_the_feed_config_or_stays_off() {
+        let path = PathBuf::from(format!(".tmp-check-{}.json", std::process::id()));
+        let config = Some(path.clone());
+        for bad in ["{", r#"{"feed":["tool"]}"#, r#"{"feed":[]}"#] {
+            fs::write(&path, bad).unwrap();
+            assert_eq!(claude_check(&config, &[], false), None);
+        }
+        fs::write(&path, r#"{"feed":["python","-m","bobu","feed","--config","quota.json"]}"#).unwrap();
+        for (enabled, flag) in [(false, "0"), (true, "1")] {
+            let cmd = diagnostic(&config, "claude-check", &["grok"], enabled).unwrap();
+            assert_eq!(cmd.get_program(), "python");
+            assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["-m", "bobu", "claude-check", "--config", "quota.json"]);
+            let env: std::collections::HashMap<_, _> = cmd.get_envs().collect();
+            assert_eq!(env[std::ffi::OsStr::new("BOBU_CLAUDE_QUOTA")].unwrap(), flag);
+            assert_eq!(env[std::ffi::OsStr::new("BOBU_HIDDEN")].unwrap(), "grok");
+        }
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

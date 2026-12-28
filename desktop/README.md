@@ -12,7 +12,17 @@ that along. Without it, if `bobu` is not on `PATH`, name the command in `%APPDAT
 {"feed": ["C:/path/to/python.exe", "-m", "bobu", "feed"]}
 ```
 
-Quotas are refreshed through the official command-line tools when the island starts or opens and
+**Claude quota checks are off by default.** Tasks and context appear right away from local files.
+Right-click the tray icon, choose **Claude quota** and confirm to let Bobu run Claude Code in the
+background. It may contact Anthropic. To keep checks off and hide the hint, put
+`{"commands":{"claude":null}}` in the [quota `config.json`](../README.md#quotas) in Bobu's state folder.
+The `feed` file above is separate.
+
+A proxy set only in a terminal or in Windows system settings usually won't apply. The proxy in
+`~/.claude/settings.json` under `env` may take effect too late during startup. Bobu can show the type
+of proxy it detects in its environment but can't verify your actual exit IP. Restart Bobu after changing Windows environment variables.
+
+Enabled quotas are refreshed through the official command-line tools when the island starts or opens and
 every half hour, and only if they are more than ten minutes old.
 
 Every quota is drawn the same way, as a bar or as a ring. The tick shows how much of the week is left. White (black on a
@@ -62,6 +72,7 @@ They are all in the menu, take effect at once and are kept in `%APPDATA%\tools.b
   (each agent on its own). Dark or light, or as Windows is set; the notch is always black.
 - **Size**: small, normal or large. It gets smaller by itself where the panel would not fit on the screen.
 - **Agents**: one that is switched off is not shown, its files are not read and its quota is not asked for.
+- **Claude quota**: off by default; asks for confirmation before running Claude Code in the background, and hides cached Claude quota when switched off.
 - **Show**: always, or only while something runs, waits for you or has just finished. In between, the shortcut
   or starting Bobu again opens it.
 - **Sounds**: off at first. One is for when you are needed: an agent waits for you, or a reported run has failed or was

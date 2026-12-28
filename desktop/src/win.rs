@@ -23,6 +23,16 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 
+pub fn confirm_warning(title: &str, text: &str) -> bool {
+    let flags = MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_TOPMOST | MB_SETFOREGROUND;
+    unsafe { MessageBoxW(null_mut(), wide(text).as_ptr(), wide(title).as_ptr(), flags) == IDYES }
+}
+
+pub fn alert(title: &str, text: &str, warning: bool) {
+    let icon = if warning { MB_ICONWARNING } else { MB_ICONINFORMATION };
+    unsafe { MessageBoxW(null_mut(), wide(text).as_ptr(), wide(title).as_ptr(), MB_OK | icon | MB_TOPMOST | MB_SETFOREGROUND); }
+}
+
 const QUIT: &str = "Local\\BobuDesktopQuit";
 
 /// Signalled when an installer wants this instance to end.

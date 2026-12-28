@@ -73,6 +73,7 @@ pub struct Settings {
     pub picked: [usize; CHOICES.len()],
     /// The agents that are switched off, never all of them.
     pub hidden: Vec<&'static str>,
+    pub claude_quota: bool,
     /// Whether the titles of the tasks stay away, for example while the screen is recorded.
     pub untitled: bool,
 }
@@ -89,12 +90,14 @@ impl Settings {
             chinese: saved["language"].as_str().map_or(speaks_chinese, |l| l == "zh"),
             picked: CHOICES.map(|c| c.options.iter().position(|o| saved[c.key] == o.0).unwrap_or(c.usual)),
             hidden,
+            claude_quota: saved["claude_quota"] == true,
             untitled: saved["untitled"] == true,
         }
     }
 
     pub fn write(&self) -> Value {
-        let mut v = json!({"language": if self.chinese { "zh" } else { "en" }, "hidden": self.hidden, "untitled": self.untitled});
+        let mut v = json!({"language": if self.chinese { "zh" } else { "en" }, "hidden": self.hidden,
+                           "untitled": self.untitled, "claude_quota": self.claude_quota});
         for (c, n) in CHOICES.iter().zip(self.picked) {
             v[c.key] = c.options[n].0.into();
         }
@@ -154,13 +157,27 @@ mod tests {
 
     #[test]
     fn a_damaged_file_changes_nothing() {
-        let usual = Settings { chinese: true, picked: [0, 0, 1, 0, 0, 0], hidden: vec![], untitled: false };
+        let usual = Settings { chinese: true, picked: [0, 0, 1, 0, 0, 0], hidden: vec![], claude_quota: false, untitled: false };
         for saved in [Value::Null, json!([1]), json!({"size": "huge", "show": 1, "shortcut": null, "hidden": "grok", "untitled": "yes"}),
                       json!({"hidden": ["claude", "codex", "antigravity", "grok"]})] {
             assert_eq!(Settings::read(&saved, true), usual, "{saved}");
         }
         // As written before there was more than the language.
         assert_eq!(Settings::read(&json!({"language": "en"}), true), Settings { chinese: false, ..usual });
+    }
+
+    #[test]
+    fn claude_quota_needs_explicit_consent() {
+        for saved in [json!({}), json!({"claude_quota": "true"}), json!({"claude_quota": 1})] {
+            let mut s = Settings::read(&saved, false);
+            s.change("claude_quota");
+            assert!(!s.claude_quota);
+            for enabled in [true, false] {
+                s.claude_quota = enabled;
+                assert_eq!(s.write()["claude_quota"], enabled);
+                assert_eq!(Settings::read(&s.write(), false), s);
+            }
+        }
     }
 
     #[test]

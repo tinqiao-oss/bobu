@@ -72,6 +72,7 @@ sys.exit(subprocess.run([sys.executable, "-I", "-S", *sys.argv[1:]],
 
     def assert_closed(self, config=None, error=ValueError):
         with patch.object(quota, "_command") as lookup, patch("subprocess.Popen") as spawn:
+            self.assertEqual(quota.claude_check(config)["command"], "invalid")
             with self.assertRaises(error):
                 quota.binary("claude", config=config)
             self.assertIn("Failed", quota.refresh_quota("claude", config=config))
@@ -208,6 +209,54 @@ sys.exit(subprocess.run([sys.executable, "-I", "-S", *sys.argv[1:]],
             output.assert_called_once_with("claude: OK")
         self.assertEqual(quota.read_quotas()["claude"][0]["claude"]["left"], 85)
 
+    def test_claude_check_never_runs_or_quotes_a_command(self):
+        secret = "https://private:password@proxy"
+        with patch("subprocess.Popen") as spawn, patch.object(os, "environ", {"HTTPS_PROXY": secret}):
+            for commands, expected in [({"claude": [sys.executable, secret]}, "config"), ({"claude": None}, "disabled"),
+                                       ({"codex": [secret]}, "invalid"), ({}, "missing")]:
+                store.atomic_json(self.config, {"commands": commands})
+                with patch.object(quota, "_command", side_effect=FileNotFoundError) as lookup:
+                    self.assertEqual(quota.claude_check(self.config),
+                                     {"command": expected, "proxy": "http", "no_proxy_bypass": False})
+                    self.assertEqual(lookup.call_count, int(expected == "missing"))
+            with patch.object(quota, "_command", return_value=[sys.executable, secret]) as lookup:
+                self.assertEqual(quota.claude_check(self.config),
+                                 {"command": "default", "proxy": "http", "no_proxy_bypass": False})
+                lookup.assert_called_once_with("claude", [])
+            spawn.assert_not_called()
+
+    def test_claude_check_proxy_precedence_and_bypass(self):
+        http, socks = " https://user:password@host ", " SoCkS5h://user:password@host "
+        store.atomic_json(self.config, {"commands": {"claude": None}})
+        cases = [({}, "none"), ({"https_proxy": http, "HTTPS_PROXY": socks}, "http"),
+                 ({"HTTPS_PROXY": socks, "http_proxy": http}, "socks"),
+                 ({"https_proxy": "  ", "http_proxy": http, "HTTP_PROXY": socks}, "http"),
+                 ({"HTTP_PROXY": http, "ALL_PROXY": socks}, "http"), ({"ALL_PROXY": "socks5://host"}, "socks"),
+                 ({"all_proxy": http, "ALL_PROXY": socks}, "none"), ({"all_proxy": socks}, "socks")]
+        with patch("subprocess.Popen") as spawn:
+            for env, kind in cases:
+                for bypass, expected in [("*", True), ("anthropic.com", True), ("localhost .Anthropic.com:443", True),
+                                         ("*.anthropic.com", True), ("::1,api.anthropic.com", True), ("claude.ai:80", True),
+                                         (".CLAUDE.AI", True), ("*.claude.ai:443", True),
+                                         ("localhost,127.0.0.1", False), ("[::1]:443 ::1 evilanthropic.com", False)]:
+                    with self.subTest(proxy=kind, bypass=bypass), patch.object(os, "environ", {**env, "NO_PROXY": bypass}):
+                        self.assertEqual(quota.claude_check(self.config),
+                                         {"command": "disabled", "proxy": kind, "no_proxy_bypass": expected})
+            with patch.object(os, "environ", {"no_proxy": "localhost", "NO_PROXY": "*"}):
+                self.assertFalse(quota.claude_check(self.config)["no_proxy_bypass"])
+            spawn.assert_not_called()
+
+    def test_claude_check_cli(self):
+        config = self.home / "other.json"
+        with patch("subprocess.Popen") as spawn, patch.object(threading, "excepthook"), patch.object(os, "environ", {}):
+            for expected in ("invalid", "disabled"):
+                with patch("builtins.print") as output:
+                    self.assertEqual(cli.main(["claude-check", "--config", str(config)]), 0)
+                    self.assertEqual(json.loads(output.call_args.args[0]),
+                                     {"command": expected, "proxy": "none", "no_proxy_bypass": False})
+                store.atomic_json(config, {"commands": {"claude": None}})
+            spawn.assert_not_called()
+
     def test_doctor_names_no_folder_title_or_account(self):
         store.atomic_json(self.config, {"commands": {"codex": [sys.executable, "secret"], "grok": None}})
         for name in ("claude/projects", "claude/sessions", "codex/sessions"):
@@ -217,8 +266,16 @@ sys.exit(subprocess.run([sys.executable, "-I", "-S", *sys.argv[1:]],
              "statusUpdatedAt": time.time() * 1000, "startedAt": 0}), encoding="utf-8")
         quota.atomic_json(quota.path("codex"), {"at": time.time() - 7300, "pools": {"codex": {"left": 5, "resets": None}}, "unreadable": time.time()})
         store.atomic_json(self.root / "quota/attempts.json", {"codex": time.time() - 180, "grok": "x"})
-        with patch("builtins.print") as output, patch.object(quota, "_start") as spawn:
+        with patch.dict(os.environ, {"HTTPS_PROXY": "https://user:secret@host"}), patch("builtins.print") as output, \
+                patch.object(quota, "_start") as spawn:
+            os.environ.pop("BOBU_CLAUDE_QUOTA", None)
             self.assertEqual(cli.main(["doctor", "--config", str(self.config)]), 0)
+            self.assertNotIn("quota checks off", output.call_args.args[0])
+            os.environ["BOBU_CLAUDE_QUOTA"] = "0"
+            off = doctor.report()
+            self.assertRegex(off, "claude: .*; command: not found; quota checks off")
+            self.assertEqual(off.count("quota checks off"), 1)
+            self.assertNotIn("secret", off)
             spawn.assert_not_called()
         text = output.call_args.args[0]
         self.assertIn("codex: idle; quota read 2 h ago; asked 3 min ago; answer not understood 0 min ago; command: from the config file", text)
@@ -246,6 +303,7 @@ sys.exit(subprocess.run([sys.executable, "-I", "-S", *sys.argv[1:]],
             thread.join()
 
         for action, broken, target in (("feed", OSError("C:/secret"), (cli, "feed")), ("doctor", OSError("C:/secret"), (doctor, "report")),
+                                       ("claude-check", OSError("https://user:secret@host"), (quota, "claude_check")),
                                        ("feed", in_a_thread, (cli, "feed"))):
             with patch.object(*target, side_effect=broken), patch("builtins.print") as output, patch.object(threading, "excepthook"):
                 self.assertEqual(cli.main([action]), None if broken is in_a_thread else 1)
@@ -264,10 +322,74 @@ sys.exit(subprocess.run([sys.executable, "-I", "-S", *sys.argv[1:]],
         with patch.object(cli, "feed") as stream:
             cli.main(["feed", "--config", "settings.json"])
             stream.assert_called_once_with(config="settings.json")
-        with patch.object(feed.threading, "Thread") as thread:
-            feed.refresh({}, time.time(), config="settings.json")
-            self.assertEqual([c.kwargs["kwargs"] for c in thread.call_args_list],
-                             [{"config": "settings.json"}] * len(quota.PROVIDERS))
+        for options, providers in [({}, quota.PROVIDERS[1:]), ({"claude_quota": True}, quota.PROVIDERS),
+                                   ({"claude_quota": True, "hidden": ["claude"]}, quota.PROVIDERS[1:])]:
+            with patch.object(feed.threading, "Thread") as thread, patch("subprocess.Popen") as spawn:
+                feed.refresh({}, time.time(), config="settings.json", **options)
+                self.assertEqual([c.kwargs["args"][0] for c in thread.call_args_list], list(providers))
+                self.assertEqual([c.kwargs["kwargs"] for c in thread.call_args_list], [{"config": "settings.json"}] * len(providers))
+                self.assertEqual(thread.return_value.start.call_count, len(providers))
+                spawn.assert_not_called()
+
+    def test_feed_claude_switch_and_config_priority(self):
+        store.atomic_json(quota.path("claude"), {"at": time.time(), "pools": {"claude": {"left": 40, "resets": None}}})
+        for flag in (None, "1", "true"):
+            store.atomic_json(self.config, {})
+            with patch.dict(os.environ, {"BOBU_HIDDEN": ""}), patch.object(feed.threading, "Thread") as thread, \
+                    patch.object(feed, "command_kind", wraps=quota.command_kind) as kind, patch.object(feed, "refresh") as refresh, \
+                    patch("builtins.print") as output, patch.object(feed.time, "sleep") as sleep:
+                os.environ.pop("BOBU_CLAUDE_QUOTA", None)
+                if flag is not None:
+                    os.environ["BOBU_CLAUDE_QUOTA"] = flag
+
+                def send(*lines):
+                    with patch.object(sys, "stdin", lines), patch.object(feed, "stop_all"), patch.object(os, "_exit"):
+                        thread.call_args.kwargs["target"]()
+
+                def state():
+                    return json.loads(output.call_args.args[0])
+
+                def steps():
+                    self.assertEqual("claude" in state()["quota"], flag == "1")
+                    yield  # An idle tick must not check config again.
+                    self.assertEqual(kind.call_count, 1)
+                    send("claude-quota on", "refresh")
+                    yield
+                    self.assertIn("claude", state()["quota"])
+                    self.assertTrue(refresh.call_args.kwargs["claude_quota"])
+                    send("claude-quota off")
+                    yield
+                    self.assertNotIn("claude", state()["quota"])
+                    self.assertFalse(state()["claude_disabled"])
+                    store.atomic_json(self.config, {"commands": {"claude": None}})
+                    send("refresh")
+                    yield
+                    self.assertTrue(state()["claude_disabled"])
+                    send("claude-quota on", "refresh")
+                    yield
+                    self.assertNotIn("claude", state()["quota"])
+                    self.assertFalse(refresh.call_args.kwargs["claude_quota"])
+
+                sleep.side_effect = steps()
+                with self.assertRaises(StopIteration):
+                    feed.feed(config=self.config)
+
+    def test_claude_off_hides_only_its_own_quota(self):
+        now = time.time()
+        for provider, pool in [("claude", "claude"), ("antigravity", "antigravity_claude")]:
+            store.atomic_json(quota.path(provider), {"at": now - 60, "unreadable": now,
+                                                     "pools": {pool: {"left": 75, "resets": None}}})
+        row = live.row("claude", "1", "task", "running", now, context=(23000, 367000))
+        reader = live.Live()
+        with patch.object(reader, "rows", return_value=[row]), patch.object(reader, "agents", return_value=["claude"]):
+            state, saved = feed.snapshot(reader, now, claude_quota=False)
+            self.assertEqual(list(saved), ["antigravity"])
+            self.assertEqual(list(state["quota"]), ["antigravity_claude"])
+            self.assertEqual(state["unreadable"]["quota"], ["antigravity"])
+            self.assertEqual((state["agents"], state["rows"]), (["claude"], [row]))
+            state, _ = feed.snapshot(reader, now)
+            self.assertIn("claude", state["quota"])
+            self.assertIn("claude", state["unreadable"]["quota"])
 
 
 class Quotas(LocalCase):

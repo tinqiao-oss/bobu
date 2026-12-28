@@ -1247,7 +1247,7 @@ class Feed(LocalCase):
             time.sleep(.1)
             self.assertEqual({c.args[0] for c in call.call_args_list}, {"codex", "antigravity"})
             call.reset_mock()
-            feed.refresh({}, NOW, ["codex", "antigravity", "other"])
+            feed.refresh({}, NOW, ["codex", "antigravity", "other"], claude_quota=True)
             time.sleep(.1)
             self.assertEqual({c.args[0] for c in call.call_args_list}, {"claude", "grok"})
 
@@ -1277,7 +1277,7 @@ class Feed(LocalCase):
             "claude": [sys.executable, str(script), str(seen)], "codex": None, "antigravity": None, "grok": None}})
         env = {**os.environ, "PYTHONPATH": str(Path(live.__file__).parents[1])}
         process = subprocess.Popen([sys.executable, "-m", "bobu", "feed"], env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
-        process.stdin.write(b"refresh\n")
+        process.stdin.write(b"claude-quota on\nrefresh\n")
         process.stdin.flush()
         until = time.time() + 20
         while time.time() < until and not (seen.is_file() and seen.read_text()):
@@ -1295,7 +1295,8 @@ class Feed(LocalCase):
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         try:
             self.assertEqual(json.loads(child.stdout.readline()),
-                             {"agents": [], "rows": [], "quota": {}, "unreadable": {"state": [], "quota": []}, "missing": []})
+                             {"agents": [], "rows": [], "quota": {}, "unreadable": {"state": [], "quota": []},
+                              "missing": [], "claude_disabled": False})
             child.stdin.close()
             self.assertEqual(child.wait(5), 0)
         finally:

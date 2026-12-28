@@ -26,7 +26,8 @@ Windows 桌面上的一个小窗，一眼看清哪个编程智能体在等你、
 
 - Bobu 不会自己检查更新。菜单里的「检查更新」会打开下载页。
 - Claude Code 和 Codex 用 API 密钥，或接 DeepSeek、Kimi、GLM 等其他模型时也能用：小窗显示实际的型号，不显示额度。
-- Bobu 启动时和之后每隔半小时，会在后台运行各家的官方命令行工具查额度。只在某个终端窗口里设的代理对它们不起作用，要设在用户环境变量或那个工具自己的设置里。不想让它查某一家，就在启动 Bobu 之前写好 [`config.json`](#额度)。
+- **Claude 额度查询默认关闭。** 任务和上下文从本地文件读取，装好就能看。想查额度，右键点托盘图标，选择「查询 Claude 额度」并确认。需要代理的话，请先[检查代理设置](#额度)。
+- 小窗启动、展开时以及每隔半小时，Bobu 会在后台运行官方命令行工具，查询已开启的额度。不想查某一家，就在启动 Bobu 前把它在 [`config.json`](#额度) 里设为 `null`。
 - 只装了 Antigravity 桌面端时，能看到它的任务，看不到额度。额度要靠它的命令行工具 `agy` 来查，桌面端不带，需要[另外安装](https://antigravity.google/docs/getting-started)。装好后一般会沿用桌面端的登录；没有的话，运行一次 `agy login`。
 - 看不到在 WSL、容器或另一台电脑里跑的智能体。
 - 卸载时保留最近的额度和设置。
@@ -47,7 +48,8 @@ bobu status
 - `bobu status` 以 JSON 输出当前状态。
 - `bobu feed` 在状态有变化时输出一行 JSON，标准输入关闭时退出，桌面小窗用的就是它。向它的标准输入写入 `refresh`，会刷新超过十分钟的额度。写入 `hide grok codex` 后不再读这两家，只写 `hide` 就恢复全部读取。
 - `bobu doctor` 列出哪些正常、哪些不正常，反馈问题时用。
-- `bobu refresh-quota [claude|codex|antigravity|grok]` 通过官方命令行工具查询当前额度。
+- `bobu refresh-quota [claude|codex|antigravity|grok]` 直接调用官方命令行工具。不指定时会查所有未在 `config.json` 中禁用的工具，包括 Claude。托盘开关只控制 `feed`。
+- `bobu claude-check` 在本地检查命令来源和代理设置，不运行 Claude Code，也不输出代理变量的值。
 
 ```json
 {"agents": ["claude", "codex"],
@@ -57,7 +59,7 @@ bobu status
  "unreadable": {"state": [], "quota": []}}
 ```
 
-`agents` 是这台电脑上用过的智能体。`bobu feed` 还会给出 `missing`：其中哪几家在上次刷新额度时没找到命令行工具。
+`agents` 是这台电脑上用过的智能体。`bobu feed` 还会用 `missing` 列出上次刷新时没找到的命令行工具，用 `claude_disabled` 表示 `config.json` 是否明确禁用了 Claude 额度查询。`feed` 默认不显示 Claude 额度。启动时设 `BOBU_CLAUDE_QUOTA=1` 可开启，也可以向标准输入写入 `claude-quota on` 或 `claude-quota off` 来切换。
 
 `state` 有四种：`running` 在跑，`waiting` 在等你，`done` 刚做完（保留十分钟），`stopped` 停下了。[自己上报的任务](#上报自己的任务)另有 `failed` 失败和 `lost` 中途断了，同样保留十分钟。Antigravity 里没回答的提问最多保留一天。
 
@@ -104,13 +106,21 @@ bobu status
 
 Codex 通过 `codex app-server` 查询，Antigravity 用 `agy usage --json`，Grok 用 `grok usage --json`，Claude 用 `claude -p "/usage"`，不调用模型。登录由这些工具自己处理，它们可能会连接各自的服务。每家最多五分钟查一次，失败也算一次。查询失败时保留上次的数值。
 
-如需改用其他可执行文件或包装脚本，可在[隐私](#隐私)一节的目录里放一个可选的 `config.json`。`bobu feed`、`bobu refresh-quota` 和 `bobu doctor` 也支持 `--config <路径>` 来强制要求指定的配置文件。
+**开启 Claude 额度查询前**，请先确认 Claude Code 会怎样联网。只在终端里设的代理和 Windows 系统代理通常不起作用。`~/.claude/settings.json` 的 `env` 里设的代理，在启动初期可能还没生效。确认框会显示 Bobu 继承了哪类代理设置。Bobu 无法验证实际出口 IP。更改 Windows 环境变量后，请重启 Bobu。
+
+如需改用其他可执行文件或包装脚本，可在[隐私](#隐私)一节的目录里放一个可选的 `config.json`。`bobu feed`、`bobu refresh-quota`、`bobu claude-check` 和 `bobu doctor` 也支持 `--config <路径>` 来强制要求指定的配置文件。
 
 ```json
 {"commands": {"claude": ["/absolute/path/to/wrapper", "--flag"], "codex": null}}
 ```
 
 每条命令开头必须是可执行文件的绝对路径；Windows 下请直接填可执行文件，不要填 `.cmd` / `.bat`（批处理会破坏带引号的参数）。Bobu 会自动在后面补上原有的查询参数。填 `null` 表示禁用该项刷新，省略则保持默认查找。配置文件无效或不可读，或显式指定的配置文件不存在时，会拒绝运行所有额度命令。
+
+写入 `{"commands":{"claude":null}}` 后，托盘菜单也无法开启 Claude 额度查询，面板上的提示会消失。Antigravity 提供的那份 Claude 额度不受影响。
+
+**可选提示词，交给 Codex、Antigravity 或 Grok（请勿交给 Claude）**
+
+> 帮我起草 Bobu 的 `config.json` 配置，让 Windows 包装脚本只给 Claude Code 设置代理，并原样转发 Bobu 传入的参数。只提供建议和草稿，不要修改文件，不要运行 `claude` 测试，不要修改系统代理或防火墙规则。不要让我粘贴代理密码，也不要把密码写进草稿。
 
 ## 隐私
 

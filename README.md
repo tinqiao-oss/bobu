@@ -26,7 +26,8 @@ Rest the cursor on the island, or press `Ctrl+Alt+G`, to open it. Everything els
 
 - Bobu never looks for updates by itself. **Look for a newer version** in the menu opens the release page.
 - Claude Code and Codex may also run on an API key or on models of others, such as DeepSeek, Kimi or GLM. The island then shows the name of that model and no quota.
-- At the start and every half hour, Bobu runs the official command-line tools in the background to ask for the quotas. A proxy that is only set in one terminal window does not apply to them: set it in the environment variables of your account or in the settings of that tool. To keep Bobu from asking one of them, write the [`config.json`](#quotas) before you start it.
+- **Claude quota checks are off by default.** Claude tasks and context show up right away from local files. To check quota too, right-click the tray icon, choose **Claude quota** and confirm. [Check your proxy settings first](#quotas) if you rely on one.
+- Bobu runs the official command-line tools in the background for enabled quotas at startup, when the panel opens and every half hour. To disable a provider, set it to `null` in [`config.json`](#quotas) before starting Bobu.
 - With only the desktop app of Antigravity, you see its tasks but no quota. That comes from its command-line tool `agy`, which the app does not bring along: [install it](https://antigravity.google/docs/getting-started) as well. It normally uses the sign-in of the app; otherwise run `agy login` once.
 - It does not see agents that run in WSL, in a container or on another computer.
 - Uninstalling keeps the last quotas and the settings.
@@ -47,7 +48,8 @@ bobu status
 - `bobu status` prints the current state as JSON.
 - `bobu feed` prints one JSON line whenever something changes and ends when its standard input closes. The island runs this. Writing `refresh` to its standard input refreshes quotas older than ten minutes. After `hide grok codex` it no longer reads these agents, and after `hide` it reads all of them again.
 - `bobu doctor` tells what works and what does not, for a bug report.
-- `bobu refresh-quota [claude|codex|antigravity|grok]` asks the official command-line tools for current quotas.
+- `bobu refresh-quota [claude|codex|antigravity|grok]` asks the official command-line tools directly. With no provider it asks all of them, including Claude, unless disabled in `config.json`. The tray setting only controls the feed.
+- `bobu claude-check` reports the command source and proxy hints locally, without running Claude Code or printing proxy values.
 
 ```json
 {"agents": ["claude", "codex"],
@@ -57,7 +59,7 @@ bobu status
  "unreadable": {"state": [], "quota": []}}
 ```
 
-`agents` lists those that were ever used on this computer. `bobu feed` also has `missing`: those of them whose command-line tool was not found when the quotas were last refreshed.
+`agents` lists those that were ever used on this computer. `bobu feed` also has `missing` for command-line tools it could not find and `claude_disabled` for an explicit Claude opt-out in `config.json`. The feed omits Claude quota by default. Set `BOBU_CLAUDE_QUOTA=1` at startup or write `claude-quota on` or `claude-quota off` to its standard input.
 
 A state is `running`, `waiting`, `done` or `stopped`, or for [reported runs](#report-your-own-runs) `running`, `failed` or `lost`. Finished and failed ones are listed for ten minutes, an unanswered question in Antigravity for up to a day.
 
@@ -104,13 +106,21 @@ Where a pool also has a 5-hour limit and says when it ends, as Claude, Antigravi
 
 Codex is asked through `codex app-server`, Antigravity through `agy usage --json`, Grok through `grok usage --json` and Claude through `claude -p "/usage"`, which calls no model. These tools handle their own sign-in and may contact their providers. Each is asked at most once every five minutes, failed attempts included. A failed attempt keeps the last value.
 
-To use a different binary or wrapper, put an optional `config.json` in the [state folder](#privacy). `bobu feed`, `bobu refresh-quota` and `bobu doctor` accept `--config <path>` to require a specific file instead.
+**Before enabling Claude quota**, check how Claude Code will connect. A proxy set only in a terminal or in Windows system settings usually won't apply. Proxy variables in the `env` section of `~/.claude/settings.json` may take effect too late during startup. The confirmation shows what Bobu inherited. Bobu can't verify your actual exit IP. Restart Bobu after changing Windows environment variables.
+
+To use a different binary or wrapper, put an optional `config.json` in the [state folder](#privacy). `bobu feed`, `bobu refresh-quota`, `bobu claude-check` and `bobu doctor` accept `--config <path>` to require a specific file instead.
 
 ```json
 {"commands": {"claude": ["/absolute/path/to/wrapper", "--flag"], "codex": null}}
 ```
 
 Start each command with an absolute path to an executable. On Windows, use an executable directly because batch files can change quoted arguments. Bobu appends the usual quota arguments. Use `null` to disable refreshes for a provider, or omit it to keep the usual lookup. An invalid or unreadable file, or a missing required file, blocks all quota commands.
+
+`{"commands":{"claude":null}}` keeps Claude quota off even from the tray and hides the panel hint. Antigravity's separate Claude pool is unaffected.
+
+**Optional prompt for Codex, Antigravity or Grok** (use a different agent from Claude)
+
+> Help me draft a Bobu `config.json` entry for a Windows wrapper that sets the proxy for Claude Code alone and forwards Bobu's arguments. Advice and a draft only. Don't edit files, run `claude` to test, or change system proxy or firewall rules. Never ask me to paste proxy passwords or include them in the draft.
 
 ## Privacy
 

@@ -3,6 +3,7 @@
 A line is written only when something changed. The parent may write "refresh" to ask for fresh
 quotas, and "hide grok codex" to stop reading these agents, which BOBU_HIDDEN names from the start.
 "hide" alone reads them all again. Closing standard input ends the feed, so it never outlives its parent.
+Claude quota checks start off unless BOBU_CLAUDE_QUOTA is 1. Write "claude-quota on" or "claude-quota off" to change it.
 """
 
 import json
@@ -12,7 +13,7 @@ import threading
 import time
 
 from .live import Live
-from .quota import MISSING, PROVIDERS, WEEK, read_quotas, refresh_quota, stop_all, unreadable_since
+from .quota import MISSING, PROVIDERS, WEEK, command_kind, read_quotas, refresh_quota, stop_all, unreadable_since
 
 FRESH = 600
 # Whose command-line tool was not found when its quota was last to be refreshed.
@@ -37,16 +38,19 @@ def ask(provider, config=None):
         print(f"{provider} quota: {problem}", file=sys.stderr, flush=True)
 
 
-def refresh(quotas, now, hidden=(), config=None):
-    for provider in [name for name in PROVIDERS if name not in hidden]:
+def refresh(quotas, now, hidden=(), config=None, claude_quota=False):
+    for provider in PROVIDERS:
+        if provider in hidden or (provider == "claude" and not claude_quota):
+            continue
         pools, at = quotas.get(provider, ({}, 0))
         if None in pools.values() or now - at > FRESH:
             threading.Thread(target=ask, args=(provider,), kwargs={"config": config}, daemon=True).start()
 
 
-def snapshot(live, now):
+def snapshot(live, now, claude_quota=True):
     rows = live.rows(now)
-    quotas = {name: found for name, found in merge(read_quotas(), live.codex.week, now).items() if name not in live.hidden}
+    quotas = {name: found for name, found in merge(read_quotas(), live.codex.week, now).items()
+              if name not in live.hidden and (name != "claude" or claude_quota)}
     return {
         "agents": live.agents(),
         "rows": rows,
@@ -58,15 +62,23 @@ def snapshot(live, now):
 
 
 def feed(interval=1.0, config=None):
-    live, last, asked = Live(), None, threading.Event()
+    live, last = Live(), None
+    lock = threading.Lock()
+    asked, check_config = False, True
+    claude_quota = os.environ.get("BOBU_CLAUDE_QUOTA") == "1"
 
     def listen():
+        nonlocal asked, check_config, claude_quota
         for line in sys.stdin:
             command, *names = line.split() or [""]
-            if command == "refresh":
-                asked.set()
-            elif command == "hide":
-                live.hidden = names
+            with lock:
+                if command == "refresh":
+                    asked = True
+                elif command == "claude-quota" and names in (["on"], ["off"]):
+                    claude_quota = names == ["on"]
+                    check_config = True
+                elif command == "hide":
+                    live.hidden = names
         stop_all()
         os._exit(0)
 
@@ -74,11 +86,18 @@ def feed(interval=1.0, config=None):
     listener.start()
     while True:
         now = time.time()
-        state, quotas = snapshot(live, now)
+        with lock:
+            if asked or check_config:
+                claude_disabled = command_kind("claude", config) == "switched off"
+                check_config = False
+            enabled = claude_quota and not claude_disabled
+            refresh_now, asked = asked, False
+        state, quotas = snapshot(live, now, claude_quota=enabled)
+        state["claude_disabled"] = claude_disabled
         state["missing"] = [name for name in state["agents"] if name in _MISSING]
-        if asked.is_set():
-            asked.clear()
-            refresh(quotas, now, live.hidden, config)
+        if refresh_now:
+            with lock:
+                refresh(quotas, now, live.hidden, config, claude_quota=enabled and claude_quota)
         if state != last:
             last = state
             try:

@@ -6,7 +6,7 @@ import sys
 import threading
 import time
 
-from . import __version__, doctor
+from . import __version__, doctor, quota
 from .feed import feed, snapshot
 from .live import Live
 from .quota import PROVIDERS, refresh_quota
@@ -22,16 +22,20 @@ def main(argv=None):
     refresh = commands.add_parser("refresh-quota", help="Ask the official CLIs for current quotas")
     refresh.add_argument("provider", choices=[*PROVIDERS, "all"], nargs="?", default="all")
     check = commands.add_parser("doctor", help="Tell what works and what does not, for a bug report")
-    for parser in (stream, refresh, check):
+    claude = commands.add_parser("claude-check", help="Inspect Claude quota settings without running Claude Code")
+    for parser in (stream, refresh, check, claude):
         parser.add_argument("--config", help="Path to a required config file")
     args = root.parse_args(argv)
-    if args.action in ("feed", "doctor"):
+    if args.action in ("feed", "doctor", "claude-check"):
         # The island keeps these errors for bug reports, and the message of one may quote a title.
         threading.excepthook = lambda failed: print(trace(failed.exc_value), file=sys.stderr, flush=True)
         try:
             if args.action == "feed":
                 return feed(config=args.config)
-            print(doctor.report(args.config))
+            if args.action == "claude-check":
+                print(json.dumps(quota.claude_check(args.config)))
+            else:
+                print(doctor.report(args.config))
             return 0
         except Exception as error:
             print(trace(error), file=sys.stderr)
