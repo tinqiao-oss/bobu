@@ -124,7 +124,9 @@ def _shell_parents(pid):
     if not ps.is_file() or not ps.with_name("msys-2.0.dll").is_file():
         return {}
     try:
-        output = subprocess.run([ps, "-e", "-l"], capture_output=True, timeout=2, creationflags=subprocess.CREATE_NO_WINDOW).stdout
+        # It looks at its input when it starts, and would hang on ours while the feed waits for a line there.
+        output = subprocess.run([ps, "-e", "-l"], stdin=subprocess.DEVNULL, capture_output=True, timeout=2,
+                                creationflags=subprocess.CREATE_NO_WINDOW).stdout
     except (OSError, subprocess.SubprocessError):
         return {}
     # A letter in front tells that a process is stopped or waits for input.
