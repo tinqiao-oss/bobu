@@ -1,0 +1,9 @@
+// Puts build/site online: npx wrangler deploy -c site/wrangler.jsonc
+{
+  "name": "bobu-tools",
+  "compatibility_date": "2026-12-28",
+  "assets": { "directory": "../build/site" },
+  "routes": [{ "pattern": "bobu.tools", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false
+}
