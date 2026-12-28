@@ -43,7 +43,8 @@ zh.WebView=Bobu 需要 Microsoft Edge WebView2 运行时，这台电脑上没有
 #endif
 
 [Tasks]
-Name: "autostart"; Description: "{cm:Autostart}"
+; Only asked the first time. Afterwards it is changed in the menu of the island, and an update keeps that.
+Name: "autostart"; Description: "{cm:Autostart}"; Check: FirstTime
 
 [InstallDelete]
 ; Files of an older version must not mix with the new ones.
@@ -57,7 +58,6 @@ Name: "{userprograms}\Bobu"; Filename: "{app}\Bobu.exe"
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Bobu"; ValueData: """{app}\Bobu.exe"""; Tasks: autostart
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Bobu"; Flags: deletevalue; Tasks: not autostart; Check: StartsThisCopy
 
 [Run]
 Filename: "{app}\Bobu.exe"; Description: "{cm:LaunchProgram,Bobu}"; Flags: nowait postinstall skipifsilent
@@ -69,6 +69,9 @@ Filename: "{app}\Bobu.exe"; Parameters: "--quit"; RunOnceId: "Quit"
 const
   WebViewKey = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+
+var
+  Update: Boolean;
 
 function HasWebView: Boolean;
 var
@@ -83,11 +86,18 @@ var
   Code: Integer;
 begin
   Result := True;
+  { Asked once, before there are new files. The folder is always the same. }
+  Update := FileExists(ExpandConstant('{localappdata}\Programs\Bobu\Bobu.exe'));
   if not HasWebView then begin
     if SuppressibleMsgBox(CustomMessage('WebView'), mbConfirmation, MB_YESNO, IDNO) = IDYES then
       ShellExec('open', 'https://developer.microsoft.com/microsoft-edge/webview2/', '', '', SW_SHOW, ewNoWait, Code);
     Result := False;
   end;
+end;
+
+function FirstTime: Boolean;
+begin
+  Result := not Update;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -108,8 +118,26 @@ begin
     and (CompareText(Command, '"' + ExpandConstant('{app}\Bobu.exe') + '"') = 0);
 end;
 
+{ What WebView2 keeps to draw the island, about 40 MB and nothing of the user. Its processes may take a moment to end. }
+procedure RemoveCache;
+var
+  Folder: String;
+  I: Integer;
+begin
+  Folder := ExpandConstant('{localappdata}\tools.bobu.desktop');
+  for I := 1 to 20 do begin
+    if not DirExists(Folder + '\EBWebView') or DelTree(Folder + '\EBWebView', True, True, True) then
+      Break;
+    Sleep(250);
+  end;
+  { Only if nothing else is in it. }
+  RemoveDir(Folder);
+end;
+
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 begin
   if (Step = usUninstall) and StartsThisCopy then
     RegDeleteValue(HKCU, RunKey, 'Bobu');
+  if Step = usPostUninstall then
+    RemoveCache;
 end;

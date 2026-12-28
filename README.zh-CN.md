@@ -30,7 +30,7 @@ Windows 桌面上的一个小窗，一眼看清哪个编程智能体在等你、
 - 小窗启动、展开时以及每隔半小时，Bobu 会在后台运行官方命令行工具，查询已开启的额度。不想查某一家，就在启动 Bobu 前把它在 [`config.json`](#额度) 里设为 `null`。
 - 只装了 Antigravity 桌面端时，能看到它的任务，看不到额度。额度要靠它的命令行工具 `agy` 来查，桌面端不带，需要[另外安装](https://antigravity.google/docs/getting-started)。装好后一般会沿用桌面端的登录；没有的话，运行一次 `agy login`。
 - 看不到在 WSL、容器或另一台电脑里跑的智能体。
-- 卸载时保留最近的额度和设置。
+- 卸载时保留设置、最近的额度和错误记录。想清干净，再删掉 `%APPDATA%\tools.bobu.desktop` 和 `%LOCALAPPDATA%\bobu` 这两个文件夹，你自己写的 `config.json` 也在里面。
 
 ## 遇到问题
 

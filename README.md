@@ -30,7 +30,7 @@ Rest the cursor on the island, or press `Ctrl+Alt+G`, to open it. Everything els
 - Bobu runs the official command-line tools in the background for enabled quotas at startup, when the panel opens and every half hour. To disable a provider, set it to `null` in [`config.json`](#quotas) before starting Bobu.
 - With only the desktop app of Antigravity, you see its tasks but no quota. That comes from its command-line tool `agy`, which the app does not bring along: [install it](https://antigravity.google/docs/getting-started) as well. It normally uses the sign-in of the app; otherwise run `agy login` once.
 - It does not see agents that run in WSL, in a container or on another computer.
-- Uninstalling keeps the last quotas and the settings.
+- Uninstalling keeps the settings, the last quotas and the error log. To remove these as well, delete the folders `%APPDATA%\tools.bobu.desktop` and `%LOCALAPPDATA%\bobu`, which also hold any `config.json` of your own.
 
 ## If something is wrong
 

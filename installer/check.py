@@ -14,6 +14,7 @@ from pathlib import Path
 
 APP = Path(os.environ["LOCALAPPDATA"]) / "Programs/Bobu"
 CONFIG = Path(os.environ["APPDATA"]) / "tools.bobu.desktop"
+CACHE = Path(os.environ["LOCALAPPDATA"]) / "tools.bobu.desktop"
 RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 LICENSES = ("THIRD-PARTY-LICENSES.txt", "RUST-LICENSES.html", "runtime/PYTHON-LICENSE.txt", "runtime/PYTHON-PARTS-LICENSES.txt")
 QUIET = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]
@@ -89,11 +90,29 @@ def main():
     subprocess.run([setup, *QUIET], check=True, timeout=180)
     wait("an update ends the running one", lambda: running("Bobu.exe") == 0)
     wait("and keeps the start with Windows", lambda: autostart() is not None)
+    # Switched off in the menu, and on again.
+    command = autostart()
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN, 0, winreg.KEY_SET_VALUE) as key:
+        winreg.DeleteValue(key, "Bobu")
+        subprocess.run([setup, *QUIET], check=True, timeout=180)
+        assert autostart() is None, "An update switched the start with Windows on again"
+        winreg.SetValueEx(key, "Bobu", 0, winreg.REG_SZ, command)
+    subprocess.run([setup, *QUIET], check=True, timeout=180)
+    assert autostart() == command, "An update switched the start with Windows off"
+    print("ok: an update keeps what the menu says about it", flush=True)
     subprocess.Popen([APP / "Bobu.exe"])
     wait("it runs again", lambda: running("Bobu.exe") == 1)
     time.sleep(3)
+    assert (CACHE / "EBWebView").is_dir(), "The cache is somewhere else"
+    kept = {CONFIG / "settings.json": '{"language": "en"}', Path(os.environ["LOCALAPPDATA"]) / "bobu/config.json": '{"commands": {}}'}
+    for file, text in kept.items():
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text, encoding="utf-8")
     subprocess.run([APP / "unins000.exe", *QUIET], check=True, timeout=180)
     wait("removed", lambda: running("Bobu.exe") == 0 and not APP.exists() and autostart() is None)
+    wait("with its cache", lambda: not CACHE.exists())
+    assert all(file.is_file() and file.read_text("utf-8") == text for file, text in kept.items()), "The settings are gone"
+    print("ok: but not the settings", flush=True)
     if (CONFIG / "errors.txt").is_file():
         print((CONFIG / "errors.txt").read_text("utf-8"))
 
