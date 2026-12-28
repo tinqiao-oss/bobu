@@ -94,6 +94,12 @@ A script that starts agents or other long jobs can show them in Bobu. For each r
 
 A successful run disappears. A failed one shows as `failed`. If the process is gone and there is no `ended`, it shows as `lost`. Your script removes its old files itself.
 
+[`examples/report_run.py`](../examples/report_run.py) does this for any command, also when an agent uses it to start another one. It needs only Python:
+
+```sh
+python examples/report_run.py "Review the inbox change" -- codex exec "Review the last commit"
+```
+
 These are optional:
 
 - `session`: the Codex or Antigravity session that does the work, so that it is not listed twice.

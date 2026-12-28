@@ -94,6 +94,12 @@ bobu status
 
 成功的直接消失，失败的显示为 `failed`。进程没了却没有 `ended`，显示为 `lost`。旧文件由脚本自己清理。
 
+[`examples/report_run.py`](../examples/report_run.py) 能替任何命令做这件事，智能体也可以用它启动另一个智能体。只需要 Python：
+
+```sh
+python examples/report_run.py "检查收件箱改动" -- codex exec "检查最近一次提交"
+```
+
 下面几项可以不写：
 
 - `session`：实际干活的 Codex 或 Antigravity 会话编号，免得同一件事列两次。
