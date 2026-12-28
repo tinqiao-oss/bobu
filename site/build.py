@@ -1,8 +1,8 @@
-"""Put bobu.tools together: python site/build.py Bobu-0.1.34-setup.exe [--font NotoSansSC-VF.woff2] [--serve]
+"""Put bobu.tools together: python site/build.py Bobu-0.1.35-setup.exe [--fonts FOLDER] [--serve]
 
 Writes build/site, ready to be uploaded. The island on the page is the one of the program, and the version is that
-of the installer. --font cuts the font of the titles down to the characters of the page: needed when a title gets
-new ones, and needs fonttools and brotli. --serve shows the page on this computer.
+of the installer. --fonts cuts InterVariable.ttf and NotoSansSC-VF.woff2 down to the characters of the page: needed
+when it gets new ones, and needs fonttools and brotli. --serve shows the page on this computer.
 """
 
 import argparse
@@ -18,32 +18,35 @@ REPO = SITE.parent
 OUT = REPO / "build/site"
 
 
-def cut(font):
+def cut(fonts):
     from fontTools import subset
     from fontTools.ttLib import TTFont
     from fontTools.varLib import instancer
-    titles = [m[0] for m in re.finditer(r"<(h1|h2|fieldset|div class=\"scale\")[ >].*?</(?:\1|div)>", (SITE / "index.html").read_text("utf-8"), re.S)]
-    options = subset.Options(flavor="woff2", layout_features=["kern", "liga", "palt", "halt"])
-    cutter = subset.Subsetter(options)
-    cutter.populate(text="".join(titles) + "".join(map(chr, range(32, 127))))
-    small = instancer.instantiateVariableFont(TTFont(font), {"wght": 560})
-    cutter.subset(small)
-    subset.save_font(small, SITE / "title.woff2", options)
+    text = set((SITE / "index.html").read_text("utf-8") + (SITE / "host.js").read_text("utf-8")) | set(map(chr, range(32, 127)))
+    for name, source in {"latin": "InterVariable.ttf", "han": "NotoSansSC-VF.woff2"}.items():
+        options = subset.Options(flavor="woff2", layout_features=["kern", "liga", "calt", "tnum"])
+        cutter = subset.Subsetter(options)
+        cutter.populate(text="".join(c for c in text if (ord(c) < 0x2E80) == (name == "latin")))
+        font = TTFont(fonts / source)
+        cutter.subset(font)
+        font = instancer.instantiateVariableFont(font, {"wght": (400, 700)})
+        font.flavor = "woff2"
+        font.save(SITE / f"{name}.woff2")
 
 
 def main():
     parser = argparse.ArgumentParser(description="Build bobu.tools")
     parser.add_argument("setup", type=Path)
-    parser.add_argument("--font", type=Path)
+    parser.add_argument("--fonts", type=Path)
     parser.add_argument("--serve", action="store_true")
     args = parser.parse_args()
     version = re.fullmatch(r"Bobu-(\d+\.\d+\.\d+)-setup\.exe", args.setup.name)[1]
-    if args.font:
-        cut(args.font)
+    if args.fonts:
+        cut(args.fonts)
     shutil.rmtree(OUT, ignore_errors=True)
     shutil.copytree(REPO / "desktop/ui", OUT / "island", ignore=shutil.ignore_patterns("logos", "index.html"))
     shutil.copytree(REPO / "desktop/ui/logos", OUT / "logos")
-    for name in ("host.js", "title.woff2", "title-LICENSE.txt"):
+    for name in ("host.js", "latin.woff2", "han.woff2", "fonts-LICENSE.txt"):
         shutil.copy2(SITE / name, OUT)
     shutil.copy2(REPO / "icon/black.svg", OUT)
     (OUT / "download").mkdir()

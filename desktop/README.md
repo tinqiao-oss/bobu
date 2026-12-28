@@ -68,13 +68,15 @@ and the quota appears. If you would rather not, set `antigravity` to `null` in t
 
 They are all in the menu, take effect at once and are kept in `%APPDATA%\tools.bobu.desktop\settings.json`.
 
-- **Style**: plain, dial (figures like on an instrument), notch (black, grown out of the edge of the screen) or discs
-  (each agent on its own). Dark or light, or as Windows is set; the notch is always black.
-- **Size**: small, normal or large. It gets smaller by itself where the panel would not fit on the screen.
-- **Agents**: one that is switched off is not shown, its files are not read and its quota is not asked for.
+- **Appearance**: plain, dial (figures like on an instrument), notch (black, grown out of the edge of the screen) or discs
+  (each agent on its own). As Windows is set, dark or light; the notch is always black.
+  Small, normal or large; it gets smaller by itself where the panel would not fit on the screen.
+- **Show**: what has a tick is shown.
+  - The agents: one without a tick is not shown, its files are not read and its quota is not asked for.
+  - **Task titles**: without, for example while you record the screen, tasks only carry the name of the agent.
+  - **Also when idle**: without, the island is only there while something runs, waits for you or has just finished. In between, the shortcut
+    or starting Bobu again opens it.
 - **Claude quota**: off by default; asks for confirmation before running Claude Code in the background, and hides cached Claude quota when switched off.
-- **Show**: always, or only while something runs, waits for you or has just finished. In between, the shortcut
-  or starting Bobu again opens it.
 - **Sounds**: off at first. One is for when you are needed: an agent waits for you, or a reported run has failed or was
   cut off. A softer one, if you want it too, is for a finished task that took a minute or more. Nothing sounds when work begins, for a
   subagent, or while a full-screen window is in front, and what happens within a few seconds makes one sound. Bobu has its own
@@ -82,11 +84,12 @@ They are all in the menu, take effect at once and are kept in `%APPDATA%\tools.b
   approval, so there is no sound for that.
 - **Shortcut**: `Ctrl+Alt+G`, `Ctrl+Alt+B`, `Ctrl+Shift+Alt+B` or none. A yellow line in the panel tells when another
   program has it. VS Code uses `Ctrl+Alt+B` for its secondary side bar.
-- **Look for a newer version** opens the release page in the browser. Bobu itself never asks for one.
-- **Report a problem** writes `report.txt` next to the settings and opens it: versions, settings, the state of each agent without
-  titles, and the last errors, which are kept in `errors.txt`.
-- **Hide task titles**, for example while you record the screen: tasks then only carry the name of the agent.
-- Start with Windows, and English or Chinese. At first it is Chinese if the display language or the region of Windows is.
+- **More**: start with Windows, move back to the top of the screen, and English or Chinese. At first it is Chinese if the display language or
+  the region of Windows is.
+  - **Check for updates** opens [bobu.tools](https://bobu.tools) in the browser, which tells whether there is a newer version. Bobu itself never
+    asks for one, and your version is only compared in the browser, not sent.
+  - **Report a problem** writes `report.txt` next to the settings and opens it: versions, settings, the state of each agent without
+    titles, and the last errors, which are kept in `errors.txt`.
 
 Apart from a logo that springs up, nothing moves while it is closed. It then takes about 1% of one processor core, and at any time 90 to 130 MB of memory, most of it for the web view that draws it. Nothing is read from the screen.
 

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-page="dark">
 <head>
 <meta charset="utf-8">
 <title>Bobu</title>
@@ -14,119 +14,156 @@
 <style>
   /* The styles of the program come first, and what the page says wins. */
   @import url("island/style.css") layer(island);
-  @font-face { font-family: Title; src: url(title.woff2) format("woff2"); font-display: swap; }
-  :root { color-scheme: light; --page: #f3f3f4; --text: #1d1d1f; --quiet: #6b6d75; --line: #dcdce0; --go: #2fb46c; --slow: #f5b000; --call: #f0701a; }
-  :root[data-page="dark"] { color-scheme: dark; --page: #1b1c20; --text: #f4f4f6; --quiet: #a2a5af; --line: #3a3c43; --go: #5fd492; --slow: #ffc83d; --call: #ff8a3d; }
+  @font-face { font-family: Latin; src: url(latin.woff2) format("woff2"); font-weight: 400 700; font-display: swap; unicode-range: U+0-2E7F; }
+  @font-face { font-family: Han; src: url(han.woff2) format("woff2"); font-weight: 400 700; font-display: swap; }
+  :root {
+    color-scheme: light; --page: #f5f5f7; --text: #1d1d1f; --soft-text: #6e6e73; --line: rgba(0, 0, 0, .1); --well: rgba(120, 120, 128, .14); --raised: #fff;
+    --shine: linear-gradient(#1d1d1f 30%, #55555c); --light: radial-gradient(closest-side, #fff, rgba(255, 255, 255, 0)); --go: #2fb46c; --slow: #f5b000;
+  }
+  :root[data-page="dark"] {
+    color-scheme: dark; --page: #000; --text: #f5f5f7; --soft-text: #98989f; --line: rgba(255, 255, 255, .16); --well: rgba(120, 120, 128, .3); --raised: #636366;
+    --shine: linear-gradient(#fff 30%, #9a9aa2); --light: radial-gradient(closest-side, rgba(116, 132, 176, .42), rgba(70, 82, 118, .14) 55%, rgba(40, 48, 72, 0)); --go: #5fd492; --slow: #ffc83d;
+  }
   html, body { height: auto; overflow: visible; cursor: auto; user-select: auto; }
-  html { background: var(--page); transition: background .4s; }
-  body { overflow-x: clip; color: var(--text); font: 17px/1.6 "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  html { background: var(--page); transition: background .6s; }
+  body { overflow-x: clip; color: var(--text); font: 500 17px/1.55 Latin, Han, "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
   html[lang="en"] [lang="zh-CN"], html[lang="zh-CN"] [lang="en"], [hidden] { display: none !important; }
-
-  #host { position: fixed; z-index: 2; top: 0; left: 0; width: 0; height: 0; user-select: none; }
-  #island { cursor: grab; touch-action: none; }
-  .dragging, .dragging #island { cursor: grabbing; }
-  #menu { position: fixed; z-index: 3; min-width: 168px; padding: 4px; border-radius: 9px; background: var(--page); box-shadow: 0 0 0 1px var(--line), 0 12px 32px rgba(0, 0, 0, .22); font-size: 14px; }
-  #menu button { display: block; position: relative; width: 100%; height: 32px; padding: 0 14px 0 32px; border: 0; border-radius: 5px; background: none; color: inherit; font: inherit; text-align: left; }
-  #menu button:hover:enabled, #menu button:focus-visible { background: var(--line); outline: 0; }
-  #menu button:disabled { opacity: .4; }
-  #menu .on::before { content: ""; position: absolute; left: 13px; top: 9px; width: 5px; height: 10px; border: solid; border-width: 0 1.5px 1.5px 0; rotate: 40deg; }
-  #menu hr { border: 0; height: 1px; margin: 4px 0; background: var(--line); }
-
-  main section { min-height: 100svh; padding: 230px 20px 120px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
-  main section:first-child { padding: 40px 20px; }
-  main :is(h1, h2) { max-width: 18em; font: 400 clamp(32px, 4.4vw, 60px)/1.25 Title, "Microsoft YaHei UI", sans-serif; font-synthesis: none; letter-spacing: -.01em; text-wrap: balance; white-space: normal; overflow: visible; margin: 0; }
-  main :lang(zh) { word-break: keep-all; }
-  main h1 { font-size: clamp(56px, 7.4vw, 104px); line-height: 1.1; }
-  :is(#newer, #latest) h1 { font-size: clamp(36px, 5.2vw, 72px); }
-  main .tell { max-width: 32em; margin: 14px auto 0; font-size: clamp(18px, 1.6vw, 22px); text-wrap: balance; word-break: normal; }
-  main .fine { max-width: 40em; margin-inline: auto; font-size: 15px; line-height: 1.8; color: var(--quiet); text-wrap: balance; }
-  i { font-style: normal; }
-  #spot { width: min(816px, 100vw - 28px); aspect-ratio: 680 / 196; margin-bottom: clamp(36px, 7vh, 84px); }
-  .get { display: inline-flex; align-items: center; height: 52px; margin: 34px 0 18px; padding: 0 30px; border-radius: 26px; background: var(--text); color: var(--page); font-size: 17px; font-weight: 600; text-decoration: none; transition: opacity .2s; }
-  .get:hover { opacity: .8; }
   a { color: inherit; }
   :focus-visible { outline: 2px solid currentColor; outline-offset: 4px; border-radius: 6px; }
-  .get:focus-visible { border-radius: 26px; }
 
-  .scales { width: min(1080px, 100%); display: grid; gap: clamp(110px, 19vh, 180px); }
-  .scale { position: relative; height: 14px; border-radius: 7px; background: var(--line); }
-  .scale i { position: absolute; top: 0; height: 100%; }
-  .scale i:first-child { left: 0; border-radius: 7px 0 0 7px; background: var(--text); }
-  .scale .more { background: var(--go); border-radius: 0 7px 7px 0; }
-  .scale .less { top: 5px; height: 4px; background: var(--slow); }
-  .scale b { position: absolute; top: -14px; bottom: -14px; width: 5px; margin-left: -2.5px; border-radius: 3px; background: var(--text); box-shadow: 0 0 0 5px var(--page); }
+  /* The island, a light that goes with it, and its menu. */
+  #host, #light { position: fixed; top: 0; left: 0; width: 0; height: 0; }
+  /* Its letters are those of the program. */
+  #host { z-index: 2; user-select: none; color: var(--ink); font: 400 16px/normal "Segoe UI Variable Display", "Noto Sans SC", "Microsoft YaHei UI", sans-serif; -webkit-font-smoothing: auto; }
+  #light { z-index: -1; }
+  #light::before { content: ""; position: absolute; left: -800px; top: -460px; width: 1600px; height: 920px; background: var(--light); opacity: .55; scale: .5; transition: scale 1s cubic-bezier(.2, .8, .2, 1), opacity 1s; }
+  .open #light::before { opacity: 1; scale: 1; }
+  #island { cursor: grab; touch-action: none; }
+  .dragging, .dragging #island { cursor: grabbing; }
+  #menu { position: fixed; z-index: 3; min-width: 176px; padding: 5px; border-radius: 12px; background: color-mix(in srgb, var(--page) 78%, transparent); backdrop-filter: blur(30px) saturate(1.8); box-shadow: 0 0 0 1px var(--line), 0 18px 50px rgba(0, 0, 0, .25); font-size: 14px; }
+  #menu button { display: block; position: relative; width: 100%; height: 32px; padding: 0 14px 0 32px; border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; text-align: left; }
+  #menu button:hover:enabled, #menu button:focus-visible { background: var(--well); outline: 0; }
+  #menu button:disabled { opacity: .4; }
+  #menu .on::before { content: ""; position: absolute; left: 13px; top: 9px; width: 5px; height: 10px; border: solid; border-width: 0 1.5px 1.5px 0; rotate: 40deg; }
+  #menu hr { border: 0; height: 1px; margin: 5px 10px; background: var(--line); }
 
-  .scale span[style] { position: absolute; white-space: nowrap; font: 400 clamp(17px, 1.7vw, 24px)/1.4 Title, "Microsoft YaHei UI", sans-serif; }
-  .above { bottom: 38px; translate: -50%; }
-  .below { top: 34px; }
+  /* Every part stands still for a while, comes up from below and leaves again. */
+  main section { --show: 1; --come: 1; position: relative; }
+  .still { position: sticky; top: 0; min-height: 100svh; padding: 24px 20px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+  .fades { opacity: var(--show); transform: translateY(calc((1 - var(--come)) * 90px)); }
+  main :is(h1, h2) { margin: 0; padding-bottom: .12em; overflow: visible; white-space: normal; font-size: clamp(44px, 7.4vw, 112px); line-height: 1.08; font-weight: 650; letter-spacing: -.035em; text-wrap: balance; background: var(--shine); background-clip: text; -webkit-background-clip: text; color: transparent; }
+  main h1 { font-size: clamp(76px, 10.4vw, 156px); line-height: 1; letter-spacing: -.055em; }
+  :is(#newer, #latest) h1 { font-size: clamp(42px, 6.6vw, 100px); line-height: 1.1; letter-spacing: -.035em; }
+  main :is(h1, h2) :lang(zh) { word-break: keep-all; }
+  .tell { margin: 10px auto 0; font-size: clamp(19px, 1.95vw, 28px); line-height: 1.4; font-weight: 600; letter-spacing: -.01em; text-wrap: balance; }
+  .fine { margin: 0 auto; font-size: 14px; line-height: 1.7; color: var(--soft-text); text-wrap: balance; }
+  .get { display: inline-flex; align-items: center; height: 50px; margin: clamp(20px, 3.4vh, 34px) 0 16px; padding: 0 28px; border-radius: 25px; background: var(--text); color: var(--page); font-size: 17px; font-weight: 600; text-decoration: none; transition: scale .3s cubic-bezier(.2, .8, .2, 1), background .6s; }
+  .get:hover { scale: 1.04; }
+  .get:focus-visible { border-radius: 25px; }
+  .spot { flex: none; width: min(1040px, 100vw - 28px, (100svh - 420px) * 3.47); min-width: 300px; aspect-ratio: 680 / 196; }
+  .first .spot { margin-bottom: clamp(32px, 6vh, 72px); }
+  .first h1, .first .tell, .first .get, .first .fine { animation: rise 1.1s cubic-bezier(.16, .84, .24, 1) backwards; }
+  .first .tell { animation-delay: .1s; } .first .get { animation-delay: .2s; } .first .fine { animation-delay: .3s; }
+  @keyframes rise { from { opacity: 0; translate: 0 36px; filter: blur(10px); } }
 
-  fieldset { display: flex; flex-wrap: wrap; justify-content: center; border: 0; }
-  #looks { gap: 0 clamp(18px, 4.5vw, 64px); font: 400 clamp(28px, 4.4vw, 60px)/1.5 Title, "Microsoft YaHei UI", sans-serif; }
-  #themes { gap: 28px; margin-top: 22px; font-size: 19px; }
-  fieldset label { position: relative; min-height: 44px; }
+  /* A week goes by. */
+  .week { height: 280vh; }
+  .week .still { padding-top: 200px; }
+  .state { display: grid; margin-bottom: clamp(70px, 12vh, 120px); }
+  .state h2 { grid-area: 1 / 1; opacity: 0; scale: .94; filter: blur(14px); transition: opacity .45s, scale .6s cubic-bezier(.2, .8, .2, 1), filter .45s; }
+  .state .now { opacity: 1; scale: 1; filter: none; }
+  .bigbar { position: relative; width: min(1080px, 100%); height: clamp(18px, 2vw, 28px); font-size: clamp(16px, 1.5vw, 21px); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .bigbar > div { position: absolute; inset: 0; overflow: hidden; border-radius: 99px; background: var(--well); }
+  .bigbar i { position: absolute; top: 0; height: 100%; left: calc(var(--from) * 1%); width: calc((var(--to) - var(--from)) * 1%); }
+  .bigbar .left { --from: 0; --to: min(var(--quota), var(--time)); background: var(--text); }
+  .bigbar .more { --from: var(--time); --to: max(var(--quota), var(--time)); background: var(--go); }
+  .bigbar .less { --from: var(--quota); --to: max(var(--quota), var(--time)); top: 36%; height: 28%; background: var(--slow); }
+  .bigbar b { position: absolute; top: -16px; bottom: -16px; left: calc(var(--time) * 1%); width: 6px; margin-left: -3px; border-radius: 3px; background: var(--text); box-shadow: 0 0 0 5px var(--page); }
+  .bigbar p { position: absolute; left: clamp(68px, var(--at) * 1%, 100% - 68px); translate: -50%; white-space: nowrap; }
+  .bigbar .time { --at: var(--time); bottom: calc(100% + 28px); color: var(--soft-text); }
+  .bigbar .quota { --at: var(--quota); top: calc(100% + 24px); }
+
+  /* The looks. */
+  .looks { height: 175vh; }
+  .looks .spot { margin-bottom: clamp(48px, 9vh, 96px); transition: height .6s; }
+  .placed .looks .spot { display: none; }
+  form { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; }
+  fieldset { position: relative; display: flex; padding: 4px; border: 0; border-radius: 99px; background: var(--well); transition: opacity .3s; }
+  fieldset::before { content: ""; position: absolute; top: 4px; bottom: 4px; left: var(--l, 4px); width: var(--w, 0); border-radius: 99px; background: var(--raised); box-shadow: 0 3px 10px rgba(0, 0, 0, .14), 0 0 1px rgba(0, 0, 0, .3); transition: left .45s cubic-bezier(.3, 1.3, .5, 1), width .45s cubic-bezier(.3, 1.3, .5, 1); }
+  fieldset label { position: relative; display: flex; align-items: center; height: 44px; padding: 0 clamp(14px, 1.9vw, 26px); font-size: clamp(15px, 1.3vw, 18px); font-weight: 600; }
   fieldset input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-  fieldset label > span { color: var(--quiet); opacity: .6; transition: opacity .2s, color .2s; }
-  fieldset label:hover > span { opacity: 1; }
-  fieldset input:checked + span { color: var(--text); opacity: 1; }
-  fieldset input:focus-visible + span { outline: 2px solid; outline-offset: 4px; border-radius: 6px; }
-  fieldset:disabled { opacity: .3; }
+  fieldset label > span { opacity: .62; transition: opacity .3s; }
+  fieldset label:hover > span, fieldset input:checked + span { opacity: 1; }
+  fieldset label:has(:focus-visible) { outline: 2px solid; outline-offset: -2px; border-radius: 99px; }
+  fieldset:disabled { opacity: .35; }
 
-  footer { padding: 0 20px 36px; text-align: center; font-size: 14px; color: var(--quiet); }
-  footer p { max-width: 60em; margin: 4px auto 0; font-size: 12px; }
-  footer :is(a, button) { display: inline-flex; align-items: center; min-height: 44px; margin: 0 10px; border: 0; background: none; color: var(--text); font: inherit; text-decoration: none; cursor: pointer; }
+  /* What it does not do lights up line by line. */
+  .trust { height: 230vh; }
+  .trust h2 { opacity: calc(.13 + .87 * var(--lit)); }
+  .last .still { position: relative; }
+
+  footer { padding: 0 20px 32px; text-align: center; font-size: 13px; font-weight: 400; color: var(--soft-text); }
+  footer p { max-width: 64em; margin: 2px auto 0; font-size: 12px; text-wrap: balance; }
+  footer :is(a, button) { display: inline-flex; align-items: center; min-height: 44px; margin: 0 11px; border: 0; background: none; color: var(--text); font: inherit; text-decoration: none; cursor: pointer; }
   footer :is(a, button):hover { text-decoration: underline; text-underline-offset: .25em; }
-  @media (max-width: 600px) { main section { padding-top: 160px; } main section:first-child { padding: 24px 14px; } .scale .below { top: 26px; } }
-  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+  @media (max-width: 600px) { .week .still { padding-top: 130px; } .first .still { padding-inline: 14px; } }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 </head>
 <body>
+<div id="light"></div>
 <div id="host"><!-- island --></div>
 <main>
-  <section data-view="open">
-    <div id="spot"></div>
-    <div id="intro">
-      <h1>Bobu</h1>
-      <p class="tell"><span lang="zh-CN">哪个 AI 在等你，哪些还在跑，额度够不够，看一眼就知道。</span><span lang="en">See which agents need you, what’s running, and whether your quota will last.</span></p>
-      <a class="get" href="download/Bobu-{{version}}-setup.exe" download><span lang="zh-CN">下载</span><span lang="en">Download</span></a>
-      <p class="fine"><span lang="zh-CN">Windows 10 / 11，免费开源</span><span lang="en">Windows 10 / 11, free and open source</span><br>Claude Code · Codex · Antigravity · Grok Build</p>
+  <section class="first" data-view="open"><div class="still">
+    <div class="spot"></div>
+    <div class="fades">
+      <div id="intro">
+        <h1>Bobu</h1>
+        <p class="tell"><span lang="zh-CN">哪个 AI 在等你，哪些还在跑，额度够不够，看一眼就知道。</span><span lang="en">See which agents need you, what’s running, and whether your quota will last.</span></p>
+        <a class="get" href="download/Bobu-{{version}}-setup.exe" download><span lang="zh-CN">下载</span><span lang="en">Download</span></a>
+        <p class="fine"><span lang="zh-CN">Windows 10 / 11，免费开源</span><span lang="en">Windows 10 / 11, free and open source</span><br>Claude Code · Codex · Antigravity · Grok Build</p>
+      </div>
+      <!-- For whoever comes from Bobu itself. -->
+      <div id="newer" hidden>
+        <h1><span lang="zh-CN">有新版本 {{version}}</span><span lang="en">Bobu {{version}} is out</span></h1>
+        <p class="tell"><span lang="zh-CN">你现在用的是 <span class="yours"></span>。装上就行，设置都会保留。</span><span lang="en">You’re on <span class="yours"></span>. Just install it, your settings stay.</span></p>
+        <a class="get" href="download/Bobu-{{version}}-setup.exe" download><span lang="zh-CN">下载</span><span lang="en">Download</span></a>
+        <p class="fine"><a href="https://github.com/tinqiao-oss/bobu/releases/tag/v{{version}}"><span lang="zh-CN">改了什么</span><span lang="en">What’s new</span></a></p>
+      </div>
+      <div id="latest" hidden>
+        <h1><span lang="zh-CN">已经是最新版了</span><span lang="en">You’re up to date</span></h1>
+        <p class="tell"><span lang="zh-CN">你现在用的是 <span class="yours"></span>。</span><span lang="en">You’re on <span class="yours"></span>.</span></p>
+      </div>
+      <p class="fine hint" hidden><span lang="zh-CN">安装包还没签名。Windows 提示「未知发布者」时，<br>点「更多信息」，再点「仍要运行」。</span><span lang="en">The installer isn’t signed yet. If Windows warns about<br>an unknown publisher, choose “More info”, then “Run anyway”.</span></p>
     </div>
-    <!-- For whoever comes from Bobu itself. -->
-    <div id="newer" hidden>
-      <h1><span lang="zh-CN">有新版本 {{version}}</span><span lang="en">Bobu {{version}} is out</span></h1>
-      <p class="tell"><span lang="zh-CN">你现在用的是 <i class="yours"></i>。装上就行，设置都会保留。</span><span lang="en">You’re on <i class="yours"></i>. Just install it, your settings stay.</span></p>
-      <a class="get" href="download/Bobu-{{version}}-setup.exe" download><span lang="zh-CN">下载</span><span lang="en">Download</span></a>
-      <p class="fine"><a href="https://github.com/tinqiao-oss/bobu/releases/tag/v{{version}}"><span lang="zh-CN">改了什么</span><span lang="en">What’s new</span></a></p>
-    </div>
-    <div id="latest" hidden>
-      <h1><span lang="zh-CN">已经是最新版了</span><span lang="en">You’re up to date</span></h1>
-      <p class="tell"><span lang="zh-CN">你现在用的是 <i class="yours"></i>。</span><span lang="en">You’re on <i class="yours"></i>.</span></p>
-    </div>
-    <p class="fine hint" hidden><span lang="zh-CN">安装包还没签名。Windows 提示「未知发布者」时，点「更多信息」，再点「仍要运行」。</span><span lang="en">The installer isn’t signed yet. If Windows warns about an unknown publisher, choose “More info”, then “Run anyway”.</span></p>
-  </section>
-  <section data-view="open">
-    <div class="scales">
-      <div class="scale"><i style="width:51%"></i><i class="more" style="left:51%;width:23%"></i><b style="left:51%"></b>
-        <span class="above" style="left:51%"><span lang="zh-CN">这周还剩的时间</span><span lang="en">Left of the week</span></span><span class="below" style="left:0"><span lang="zh-CN">还剩的额度</span><span lang="en">Quota left</span></span><span class="below" style="left:calc(51% + 14px)"><span lang="zh-CN">有富余</span><span lang="en">To spare</span></span></div>
-      <div class="scale"><i style="width:38%"></i><i class="less" style="left:38%;width:22%"></i><b style="left:60%"></b>
-        <span class="below" style="left:38%"><span lang="zh-CN">用快了</span><span lang="en">Too fast</span></span></div>
-    </div>
-  </section>
-  <section data-view="open">
-    <form>
-      <fieldset id="looks"><label><input type="radio" name="look" value="plain" checked><span><span lang="zh-CN">简洁</span><span lang="en">Plain</span></span></label>
-        <label><input type="radio" name="look" value="dial"><span><span lang="zh-CN">仪表</span><span lang="en">Dial</span></span></label>
-        <label><input type="radio" name="look" value="notch"><span><span lang="zh-CN">刘海</span><span lang="en">Notch</span></span></label>
-        <label><input type="radio" name="look" value="discs"><span><span lang="zh-CN">圆片</span><span lang="en">Discs</span></span></label></fieldset>
-      <fieldset id="themes"><label><input type="radio" name="theme" value="light"><span><span lang="zh-CN">浅色</span><span lang="en">Light</span></span></label>
-        <label><input type="radio" name="theme" value="dark"><span><span lang="zh-CN">深色</span><span lang="en">Dark</span></span></label></fieldset>
+  </div></section>
+
+  <section class="week" data-view="open"><div class="still">
+    <div class="state fades"><h2><span lang="zh-CN">有富余</span><span lang="en">To spare</span></h2><h2><span lang="zh-CN">刚刚好</span><span lang="en">Just right</span></h2><h2><span lang="zh-CN">用快了</span><span lang="en">Too fast</span></h2></div>
+    <div class="bigbar fades"><div><i class="left"></i><i class="more"></i><i class="less"></i></div><b></b>
+      <p class="time"><span lang="zh-CN">这周还剩 <span class="days"></span> 天</span><span lang="en"><span class="days"></span> days left</span></p><p class="quota"><span lang="zh-CN">额度还剩 <span class="percent"></span>%</span><span lang="en"><span class="percent"></span>% quota left</span></p></div>
+  </div></section>
+
+  <section class="looks" data-view="open"><div class="still">
+    <div class="spot"></div>
+    <form class="fades">
+      <fieldset id="looks"><label><input type="radio" name="look" value="plain" checked><span><span lang="zh-CN">简洁</span><span lang="en">Plain</span></span></label><label><input type="radio" name="look" value="dial"><span><span lang="zh-CN">仪表</span><span lang="en">Dial</span></span></label><label><input type="radio" name="look" value="notch"><span><span lang="zh-CN">刘海</span><span lang="en">Notch</span></span></label><label><input type="radio" name="look" value="discs"><span><span lang="zh-CN">圆片</span><span lang="en">Discs</span></span></label></fieldset>
+      <fieldset id="themes"><label><input type="radio" name="theme" value="light"><span><span lang="zh-CN">浅色</span><span lang="en">Light</span></span></label><label><input type="radio" name="theme" value="dark"><span><span lang="zh-CN">深色</span><span lang="en">Dark</span></span></label></fieldset>
     </form>
-  </section>
-  <section data-view="pill">
+  </div></section>
+
+  <section class="trust" data-view="pill"><div class="still"><div class="fades">
+    <h2><span lang="zh-CN">不装钩子</span><span lang="en">No hooks</span></h2>
+    <h2><span lang="zh-CN">不改配置</span><span lang="en">No config changes</span></h2>
+    <h2><span lang="zh-CN">不读凭据</span><span lang="en">No credentials</span></h2>
+    <h2><span lang="zh-CN">自己不向外发数据</span><span lang="en">Sends nothing itself</span></h2>
+  </div></div></section>
+
+  <section class="last" data-view="pill"><div class="still"><div class="fades">
     <h2><span lang="zh-CN">只看，不插手</span><span lang="en">Looks, never touches</span></h2>
-    <p class="tell"><span lang="zh-CN">不装钩子，不改配置，不读凭据。<br>Bobu 自己不向外发数据。</span><span lang="en">No hooks, no config changes, no reading credentials.<br>Bobu itself sends nothing out.</span></p>
     <a class="get" href="download/Bobu-{{version}}-setup.exe" download><span lang="zh-CN">下载</span><span lang="en">Download</span></a>
-    <p class="fine hint" hidden><span lang="zh-CN">安装包还没签名。Windows 提示「未知发布者」时，点「更多信息」，再点「仍要运行」。</span><span lang="en">The installer isn’t signed yet. If Windows warns about an unknown publisher, choose “More info”, then “Run anyway”.</span></p>
-  </section>
+    <p class="fine hint" hidden><span lang="zh-CN">安装包还没签名。Windows 提示「未知发布者」时，<br>点「更多信息」，再点「仍要运行」。</span><span lang="en">The installer isn’t signed yet. If Windows warns about<br>an unknown publisher, choose “More info”, then “Run anyway”.</span></p>
+  </div></div></section>
 </main>
 <footer>
   <button type="button" id="language"><span lang="zh-CN">English</span><span lang="en">中文</span></button><a href="https://github.com/tinqiao-oss/bobu">GitHub</a><a href="https://github.com/tinqiao-oss/bobu/issues"><span lang="zh-CN">反馈</span><span lang="en">Feedback</span></a><a href="mailto:support@tinqiao.com"><span lang="zh-CN">邮箱</span><span lang="en">Email</span></a>
@@ -135,23 +172,63 @@
 <script>
 {
   const $ = (id) => document.getElementById(id), root = document.documentElement, form = document.forms[0], dark = matchMedia('(prefers-color-scheme: dark)');
-  const parts = [...document.querySelectorAll('main section')];
-  // The part in front opens or closes the island.
-  addEventListener('scroll', () => {
-    const middle = innerHeight / 2, now = parts.find((p) => p.getBoundingClientRect().bottom > middle) ?? parts.at(-1);
-    island.show(now.dataset.view);
-  }, { passive: true });
+  const parts = [...document.querySelectorAll('main section')], still = matchMedia('(prefers-reduced-motion: reduce)');
+  const part = (v) => Math.min(1, Math.max(0, v)), [week, trust] = ['.week', '.trust'].map((c) => document.querySelector(c));
+  const words = [...week.querySelectorAll('h2')], lines = [...trust.querySelectorAll('h2')], write = (cls, n) => { for (const e of week.querySelectorAll(cls)) e.textContent = n; };
+
+  // How far the page has come decides what it shows.
+  let waiting = 0;
+  function paint() {
+    waiting = 0;
+    const h = innerHeight, at = parts.map((p) => p.getBoundingClientRect());
+    parts.forEach((p, i) => {
+      const come = still.matches || !i ? 1 : part(1.1 - at[i].top / (h * 0.5)), gone = still.matches || i === parts.length - 1 ? 0 : part(1 - (at[i].bottom - h * 0.52) / (h * 0.42));
+      p.style.setProperty('--come', come);
+      p.style.setProperty('--show', Math.min(come, 1 - gone));
+    });
+    const way = (p) => { const r = at[parts.indexOf(p)]; return part(-r.top / (r.height - h)); };
+
+    // A week: the quota lasts at first, then goes much faster than the time.
+    const w = way(week), time = 90 - 60 * w, quota = w < 0.45 ? 96 - 12 * w / 0.45 : 84 - 72 * (w - 0.45) / 0.55;
+    week.style.setProperty('--time', time);
+    week.style.setProperty('--quota', quota);
+    const days = Math.round(time * 0.07), state = quota - time > 3 ? 0 : quota - time > -3 ? 1 : 2;
+    words.forEach((e, i) => e.classList.toggle('now', i === state));
+    write('.days', days);
+    write('.percent', Math.round(quota));
+
+    const l = way(trust) * (lines.length + 0.6);
+    lines.forEach((e, i) => e.style.setProperty('--lit', still.matches ? 1 : part(l - i)));
+
+    const now = parts.findIndex((_, i) => at[i].bottom > h / 2);
+    // Meanwhile Claude in the island uses the same week.
+    if (parts[now] === week) island.quota(Math.round(quota), Math.round(time * 0.7) / 10);
+    else island.quota(74, 3.6);
+    island.show((parts[now] ?? parts.at(-1)).dataset.view);
+  }
+  const soon = () => { waiting ||= requestAnimationFrame(paint); };
+  for (const e of ['scroll', 'resize']) addEventListener(e, soon, { passive: true });
+  soon();
 
   // The page wears the theme of the island, which its own menu may change too.
   const dress = ({ look, theme }) => {
     const shade = theme === 'auto' ? (dark.matches ? 'dark' : 'light') : theme;
     root.dataset.page = shade;
     [form.elements.look.value, form.elements.theme.value, $('themes').disabled] = [look, shade, look === 'notch'];
+    slide();
   };
+  // What is chosen lies on a plate that slides.
+  const slide = () => requestAnimationFrame(() => { for (const set of form.elements) if (set.localName === 'fieldset') {
+    const { offsetLeft, offsetWidth } = set.querySelector(':checked').parentElement;
+    set.style.setProperty('--l', `${offsetLeft}px`);
+    set.style.setProperty('--w', `${offsetWidth}px`);
+  } });
+  document.fonts.ready.then(slide);
+  addEventListener('resize', slide);
   addEventListener('island', (e) => dress(e.detail));
   dark.addEventListener('change', () => island.set({}));
   form.addEventListener('change', (e) => { island.set({ [e.target.name]: e.target.value }); island.peek(); });
-  dress({ look: 'plain', theme: 'auto' });
+  dress({ look: 'plain', theme: 'dark' });
 
   $('language').addEventListener('click', () => {
     const lang = root.lang === 'en' ? 'zh' : 'en';

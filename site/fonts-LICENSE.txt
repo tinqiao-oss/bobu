@@ -1,6 +1,5 @@
-title.woff2 is a part of Noto Sans SC.
-
-© 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.
+latin.woff2 is a part of Inter. Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
+han.woff2 is a part of Noto Sans SC. © 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 

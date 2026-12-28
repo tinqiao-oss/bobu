@@ -12,7 +12,7 @@ mod win;
 use feed::{drop_titles, Feed};
 use island::{Edge, Input, Island, Place, View, WINDOW};
 use serde_json::{json, Value};
-use settings::{Settings, AGENTS, CHOICES, THEME};
+use settings::{Settings, AGENTS, CHOICES};
 use sound::Sounds;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
@@ -131,44 +131,56 @@ fn tray_icon(light: bool) -> Image<'static> {
 fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let settings = app.state::<Shared>().settings.lock().unwrap().clone();
     let l = settings.chinese as usize;
-    let check = |id: String, text: &str, on: bool| CheckMenuItem::with_id(app, id, text, true, on, None::<&str>);
-    // The notch is black in every theme.
-    let usable = |choice: usize| choice != THEME || settings.look() != "notch";
+    let check = |id: &str, text: [&str; 2], on: bool| CheckMenuItem::with_id(app, id, text[l], true, on, None::<&str>);
     let plain = |id: &str, text: [&str; 2]| MenuItem::with_id(app, id, text[l], true, None::<&str>);
-
-    let agents = Submenu::new(app, ["Agents", "显示哪几家"][l], true)?;
-    for (id, name) in AGENTS {
-        agents.append(&check(format!("agent:{id}"), name, !settings.hidden.contains(&id))?)?;
-    }
-    let menu = Menu::new(app)?;
-    let mut sub = agents.clone();
-    for (i, c) in CHOICES.iter().enumerate() {
-        match c.title {
-            Some(title) => {
-                sub = Submenu::new(app, title[l], true)?;
-                menu.append(&sub)?;
+    let line = || PredefinedMenuItem::separator(app);
+    // What can be chosen for each of these, one under the other.
+    let pick = |title: [&str; 2], keys: &[&str]| {
+        let sub = Submenu::new(app, title[l], true)?;
+        for (i, c) in CHOICES.iter().enumerate().filter(|(_, c)| keys.contains(&c.key)) {
+            if c.key != keys[0] {
+                sub.append(&line()?)?;
             }
-            None => sub.append(&PredefinedMenuItem::separator(app)?)?,
+            for (n, (value, text)) in c.options.iter().enumerate() {
+                let item = check(&format!("{}:{value}", c.key), *text, n == settings.picked[i])?;
+                // The notch is black in every theme.
+                item.set_enabled(c.key != "theme" || settings.look() != "notch")?;
+                sub.append(&item)?;
+            }
         }
-        for (n, (value, text)) in c.options.iter().enumerate() {
-            let item = check(format!("{}:{value}", c.key), text[l], n == settings.picked[i])?;
-            item.set_enabled(usable(i))?;
-            sub.append(&item)?;
-        }
+        tauri::Result::Ok(sub)
+    };
+
+    // What has a tick here is shown.
+    let show = Submenu::new(app, ["Show", "显示"][l], true)?;
+    for (id, name) in AGENTS {
+        show.append(&check(&format!("agent:{id}"), [name; 2], !settings.hidden.contains(&id))?)?;
     }
-    menu.insert(&agents, 2)?;
-    menu.insert(&check("claude_quota".into(), ["Claude quota", "查询 Claude 额度"][l], settings.claude_quota)?, 3)?;
-    menu.append(&PredefinedMenuItem::separator(app)?)?;
-    menu.append(&check("untitled".into(), ["Hide task titles", "隐藏任务标题"][l], settings.untitled)?)?;
-    menu.append(&plain("language", ["切换到中文", "Switch to English"])?)?;
-    menu.append(&check("start".into(), ["Start with Windows", "开机自动启动"][l], win::starts_with_windows(NAME))?)?;
-    menu.append(&plain("reset", ["Move back to the top", "回到屏幕顶部中间"])?)?;
-    menu.append(&PredefinedMenuItem::separator(app)?)?;
-    menu.append(&plain("update", [concat!("Look for a newer version than ", env!("CARGO_PKG_VERSION")),
-                                  concat!("检查更新（现在是 ", env!("CARGO_PKG_VERSION"), "）")])?)?;
-    menu.append(&plain("report", ["Report a problem", "反馈问题"])?)?;
-    menu.append(&plain("quit", ["Quit", "退出"])?)?;
-    Ok(menu)
+    show.append(&line()?)?;
+    show.append(&check("untitled", ["Task titles", "任务标题"], !settings.untitled)?)?;
+    let idle = !settings.only_when_busy();
+    show.append(&check(if idle { "show:busy" } else { "show:always" }, ["Also when idle", "空闲时也显示"], idle)?)?;
+
+    let more = Submenu::with_items(app, ["More", "更多"][l], true, &[
+        &check("start", ["Start with Windows", "开机启动"], win::starts_with_windows(NAME))?,
+        &plain("reset", ["Move to top", "回到顶部"])?,
+        &plain("language", ["中文", "English"])?,
+        &line()?,
+        &plain("update", ["Check for updates", "检查更新"])?,
+        &plain("report", ["Report a problem", "反馈问题"])?,
+        &MenuItem::new(app, concat!("Bobu ", env!("CARGO_PKG_VERSION")), false, None::<&str>)?,
+    ])?;
+    Menu::with_items(app, &[
+        &pick(["Appearance", "外观"], &["look", "theme", "size"])?,
+        &show,
+        &pick(["Sounds", "提示音"], &["sound"])?,
+        &pick(["Shortcut", "快捷键"], &["shortcut"])?,
+        // The panel sends people here, so it must not be further down.
+        &check("claude_quota", ["Claude quota", "Claude 额度"], settings.claude_quota)?,
+        &line()?,
+        &more,
+        &plain("quit", ["Quit", "退出"])?,
+    ])
 }
 
 /// Write down what helps with a bug report and open it, so that the user sees all of it before sending it.
@@ -297,8 +309,8 @@ fn chosen(app: &AppHandle, id: &str) {
             }
         }
         "reset" => shared.reset.store(true, Relaxed),
-        // Bobu itself asks nobody.
-        "update" => win::open(&format!("{HOME}/releases/latest")),
+        // Bobu itself asks nobody. The page compares what follows the #, which stays in the browser.
+        "update" => win::open(concat!("https://bobu.tools/#", env!("CARGO_PKG_VERSION"))),
         "report" => {
             let app = app.clone();
             std::thread::spawn(move || report(&app));

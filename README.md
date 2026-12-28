@@ -24,7 +24,7 @@ It is not signed yet. Windows may warn about an unknown publisher (choose "More 
 
 Rest the cursor on the island, or press `Ctrl+Alt+G`, to open it. Everything else is in the menu of its tray icon and explained in the [guide](desktop/README.md).
 
-- Bobu never looks for updates by itself. **Look for a newer version** in the menu opens the release page.
+- Bobu never looks for updates by itself. **Check for updates**, under **More** in the menu, opens [bobu.tools](https://bobu.tools), which tells whether there is one.
 - Claude Code and Codex may also run on an API key or on models of others, such as DeepSeek, Kimi or GLM. The island then shows the name of that model and no quota.
 - **Claude quota checks are off by default.** Claude tasks and context show up right away from local files. To check quota too, right-click the tray icon, choose **Claude quota** and confirm. [Check your proxy settings first](#quotas) if you rely on one.
 - Bobu runs the official command-line tools in the background for enabled quotas at startup, when the panel opens and every half hour. To disable a provider, set it to `null` in [`config.json`](#quotas) before starting Bobu.
@@ -34,7 +34,7 @@ Rest the cursor on the island, or press `Ctrl+Alt+G`, to open it. Everything els
 
 ## If something is wrong
 
-**Report a problem** in the menu writes down what works and what does not, and opens it as a text file. It should hold no titles, folders or names, but have a look before you add it to an [issue](https://github.com/tinqiao-oss/bobu/issues/new). Please also name the version of the agent it is about: an update often changes the files Bobu reads.
+**Report a problem**, under **More** in the menu, writes down what works and what does not, and opens it as a text file. It should hold no titles, folders or names, but have a look before you add it to an [issue](https://github.com/tinqiao-oss/bobu/issues/new). Please also name the version of the agent it is about: an update often changes the files Bobu reads.
 
 ## Use without the island
 

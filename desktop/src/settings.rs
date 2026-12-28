@@ -8,15 +8,13 @@ pub type Text = [&'static str; 2];
 
 pub struct Choice {
     pub key: &'static str,
-    /// None for one that goes under the choice before it.
-    pub title: Option<Text>,
     /// Each as it is written in the file and in the menu.
     pub options: &'static [(&'static str, Text)],
     usual: usize,
 }
 
 const LOOK: usize = 0;
-pub const THEME: usize = 1;
+const THEME: usize = 1;
 const SIZE: usize = 2;
 const SHOW: usize = 3;
 const SOUND: usize = 4;
@@ -24,38 +22,32 @@ const SHORTCUT: usize = 5;
 pub const CHOICES: [Choice; 6] = [
     Choice {
         key: "look",
-        title: Some(["Style", "画面风格"]),
         options: &[("plain", ["Plain", "简洁"]), ("dial", ["Dial", "仪表"]), ("notch", ["Notch", "刘海"]), ("discs", ["Discs", "圆片"])],
         usual: 0,
     },
     Choice {
         key: "theme",
-        title: None,
-        options: &[("auto", ["Follow Windows", "跟随系统"]), ("dark", ["Dark", "深色"]), ("light", ["Light", "浅色"])],
+        options: &[("auto", ["System", "跟随系统"]), ("dark", ["Dark", "深色"]), ("light", ["Light", "浅色"])],
         usual: 0,
     },
     Choice {
         key: "size",
-        title: Some(["Size", "大小"]),
         options: &[("small", ["Small", "小"]), ("normal", ["Normal", "标准"]), ("large", ["Large", "大"])],
         usual: 1,
     },
     Choice {
         key: "show",
-        title: Some(["Show", "平时显示"]),
-        options: &[("always", ["Always", "一直显示"]), ("busy", ["Only when something is going on", "有事才出现"])],
+        // One entry in the menu, with a tick or without.
+        options: &[("always", [""; 2]), ("busy", [""; 2])],
         usual: 0,
     },
     Choice {
         key: "sound",
-        title: Some(["Sounds", "提示音"]),
-        options: &[("off", ["Off", "关闭"]), ("waiting", ["When I am needed", "只在等我时"]),
-                   ("all", ["When I am needed or a task is finished", "等我和做完时"])],
+        options: &[("off", ["Off", "关闭"]), ("waiting", ["When needed", "等我时"]), ("all", ["When needed or done", "等我和做完时"])],
         usual: 0,
     },
     Choice {
         key: "shortcut",
-        title: Some(["Shortcut", "快捷键"]),
         options: &[("ctrl+alt+g", ["Ctrl+Alt+G"; 2]), ("ctrl+alt+b", ["Ctrl+Alt+B"; 2]),
                    ("ctrl+shift+alt+b", ["Ctrl+Shift+Alt+B"; 2]), ("off", ["Off", "关闭"])],
         usual: 0,
