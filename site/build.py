@@ -27,7 +27,7 @@ def cut(fonts):
         options = subset.Options(flavor="woff2", layout_features=["kern", "liga", "calt", "tnum"])
         cutter = subset.Subsetter(options)
         cutter.populate(text="".join(c for c in text if (ord(c) < 0x2E80) == (name == "latin")))
-        font = TTFont(fonts / source)
+        font = TTFont(fonts / source, recalcTimestamp=False)
         cutter.subset(font)
         font = instancer.instantiateVariableFont(font, {"wght": (400, 700)})
         font.flavor = "woff2"
