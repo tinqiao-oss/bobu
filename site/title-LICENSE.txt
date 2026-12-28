@@ -1,6 +1,6 @@
-Copyright © 2018—2022 Cyano Hao.
+title.woff2 is a part of Noto Sans SC.
 
-Portions © 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.
+© 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 

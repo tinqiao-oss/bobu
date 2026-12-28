@@ -4,312 +4,175 @@
 <meta charset="utf-8">
 <title>Bobu</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Windows 桌面上的一个小窗，一眼看清哪个编程智能体在等你、哪些任务在跑、这周的额度够不够用。See at a glance which coding agent is waiting for you, and whether this week's quotas will last.">
+<meta name="description" content="哪个 AI 在等你，哪些还在跑，额度够不够，看一眼就知道。All your coding agents in a small island on the Windows desktop.">
 <link rel="icon" href="black.svg" type="image/svg+xml">
-<!-- The number in the address is the version of the Bobu that opened this page. It stays in the browser. -->
 <script>
-{
-  let lang;
-  try { lang = localStorage.getItem('lang'); } catch {}
-  document.documentElement.lang = lang || (/^zh/i.test(navigator.language) ? 'zh-CN' : 'en');
-}
+  { let l; try { l = localStorage.getItem('lang'); } catch {} document.documentElement.lang = l || (/^zh/i.test(navigator.language) ? 'zh-CN' : 'en'); }
 </script>
+<script src="host.js"></script>
+<script type="module" src="island/app.js"></script>
 <style>
-/* Resource Han Rounded, only the characters of this page: see build.py and title-LICENSE.txt. */
-@font-face { font-family: Title; src: url(title.woff) format("woff"); font-display: swap; }
-:root { color-scheme: light dark; --bg: light-dark(#fff, #0f1013); --ink: light-dark(#14161a, #f3f4f6); --soft: light-dark(#5a5e68, #a4a8b2);
-  --line: light-dark(#dfe1e6, #2b2d33); --track: light-dark(#e3e5ea, #2e3138); --blue: light-dark(#1c56c9, #8fbeff);
-  --spare: light-dark(#2fb46c, #5fd492); --fast: light-dark(#f5b000, #ffc83d); }
-* { box-sizing: border-box; min-width: 0; margin: 0; }
-html[lang="en"] [lang="zh-CN"], html[lang="zh-CN"] [lang="en"], [hidden] { display: none !important; }
-body { background: var(--bg); color: var(--ink); font: 17px/1.65 "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif; overflow-x: clip; }
-h1, h2, h3 { font-family: Title, "Segoe UI Variable Display", "Microsoft YaHei UI", sans-serif; font-weight: 400; line-height: 1.14; text-wrap: balance; }
-/* Only after a comma, never inside a word. */
-h1 :lang(zh), h2 :lang(zh) { word-break: keep-all; }
-h1 { font-size: clamp(36px, 5vw, 64px); }
-h2 { font-size: clamp(28px, 3.6vw, 44px); }
-h3 { font-size: 20px; line-height: 1.35; }
-a { color: inherit; text-underline-offset: .22em; text-decoration-thickness: 1px; }
-:focus-visible { outline: 3px solid currentColor; outline-offset: 3px; border-radius: 6px; }
-.band { padding: clamp(56px, 8vw, 112px) max(5vw, 20px); }
-.in { max-width: 1180px; margin: auto; }
+  /* The styles of the program come first, and what the page says wins. */
+  @import url("island/style.css") layer(island);
+  @font-face { font-family: Title; src: url(title.woff2) format("woff2"); font-display: swap; }
+  :root { color-scheme: light; --page: #f3f3f4; --text: #1d1d1f; --quiet: #6b6d75; --line: #dcdce0; --go: #2fb46c; --slow: #f5b000; --call: #f0701a; }
+  :root[data-page="dark"] { color-scheme: dark; --page: #1b1c20; --text: #f4f4f6; --quiet: #a2a5af; --line: #3a3c43; --go: #5fd492; --slow: #ffc83d; --call: #ff8a3d; }
+  html, body { height: auto; overflow: visible; cursor: auto; user-select: auto; }
+  html { background: var(--page); transition: background .4s; }
+  body { overflow-x: clip; color: var(--text); font: 17px/1.6 "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  html[lang="en"] [lang="zh-CN"], html[lang="zh-CN"] [lang="en"], [hidden] { display: none !important; }
 
-/* The first screen is a desktop: the island grows out of the edge at the top. */
-.desk { color: #fff; background: #2563d6 url(wallpaper.svg) center / cover; }
-.top { position: relative; min-height: min(860px, 100svh); display: flex; flex-direction: column; padding: 0 max(5vw, 20px) clamp(36px, 5vw, 64px); }
-.stage { position: relative; align-self: center; width: min(900px, 100vw - 16px); aspect-ratio: 72 / 25; overflow: hidden; }
-.stage iframe { display: block; position: absolute; top: 0; left: 0; width: 720px; height: 250px; border: 0; transform-origin: 0 0; color-scheme: light; }
-.top nav { display: flex; align-items: center; gap: 22px; margin-top: 8px; font-size: 16px; }
-.top nav b { display: flex; align-items: center; gap: 10px; margin-right: auto; font: 26px/1 Title, sans-serif; }
-.top nav img { width: 38px; height: 38px; }
-nav a, nav button { display: inline-flex; align-items: center; min-height: 44px; }
-nav button { border: 0; padding: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-decoration: underline 1px; text-underline-offset: .22em; }
-@media (min-width: 1200px) {
-  .top nav { position: absolute; z-index: 1; top: 14px; left: max(3vw, 20px); right: max(3vw, 20px); margin: 0; pointer-events: none; }
-  .top nav > * { pointer-events: auto; }
-}
-.say { margin-top: auto; padding-top: clamp(28px, 5vh, 64px); display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 24px clamp(32px, 6vw, 96px); align-items: end; width: 100%; max-width: 1180px; margin-inline: auto; }
-.say p { font-size: 18px; }
-.get { display: inline-flex; align-items: center; justify-content: center; min-height: 56px; padding: 0 30px; border-radius: 28px; background: #fff; color: #14161a; font: 20px/1.2 Title, sans-serif; text-decoration: none; }
-.get:hover { background: #dfeaff; }
-.act { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-top: 22px; }
-.act ~ p { margin-top: 12px; font-size: 15px; }
-.phone { display: none; }
-.changes { margin-top: 16px; padding-left: 1.15em; }
-@media (max-width: 800px) {
-  .say { grid-template-columns: minmax(0, 1fr); }
-  .top { min-height: 0; }
-}
-@media (max-width: 800px) and (pointer: coarse) { .phone { display: block; } }
+  #host { position: fixed; z-index: 2; top: 0; left: 0; width: 0; height: 0; user-select: none; }
+  #island { cursor: grab; touch-action: none; }
+  .dragging, .dragging #island { cursor: grabbing; }
+  #menu { position: fixed; z-index: 3; min-width: 168px; padding: 4px; border-radius: 9px; background: var(--page); box-shadow: 0 0 0 1px var(--line), 0 12px 32px rgba(0, 0, 0, .22); font-size: 14px; }
+  #menu button { display: block; position: relative; width: 100%; height: 32px; padding: 0 14px 0 32px; border: 0; border-radius: 5px; background: none; color: inherit; font: inherit; text-align: left; }
+  #menu button:hover:enabled, #menu button:focus-visible { background: var(--line); outline: 0; }
+  #menu button:disabled { opacity: .4; }
+  #menu .on::before { content: ""; position: absolute; left: 13px; top: 9px; width: 5px; height: 10px; border: solid; border-width: 0 1.5px 1.5px 0; rotate: 40deg; }
+  #menu hr { border: 0; height: 1px; margin: 4px 0; background: var(--line); }
 
-/* How to read a quota, drawn as in the island. */
-.read { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px clamp(32px, 6vw, 88px); margin-top: clamp(36px, 5vw, 60px); }
-.lead { max-width: 40em; margin-top: 18px; color: var(--soft); }
-.read h3 { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
-.read h3 span:last-child { font-size: 34px; line-height: 1; }
-.meter { position: relative; height: 20px; margin: 22px 0 18px; border-radius: 10px; background: var(--track); }
-.meter i { position: absolute; top: 0; height: 100%; left: calc(var(--a) * 1%); width: calc((var(--b) - var(--a)) * 1%); }
-.meter .left { background: var(--ink); border-radius: 10px 0 0 10px; }
-.meter .spare { background: var(--spare); border-radius: 0 10px 10px 0; }
-.meter .gap { top: 7px; height: 6px; background: var(--fast); }
-.meter b { position: absolute; top: -11px; bottom: -11px; left: calc(var(--a) * 1%); width: 7px; margin-left: -3.5px; border-radius: 4px; background: var(--ink); box-shadow: 0 0 0 4px var(--bg); }
-.read ul { list-style: none; padding: 0; }
-.read li { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 14px; align-items: center; padding: 7px 0; }
-.key { height: 10px; border-radius: 5px; background: var(--ink); }
-.key.spare { background: var(--spare); }
-.key.gap { height: 4px; border-radius: 0; background: var(--fast); }
-.key.tick { justify-self: center; width: 5px; height: 24px; }
-@media (max-width: 760px) { .read { grid-template-columns: minmax(0, 1fr); } }
+  main section { min-height: 100svh; padding: 230px 20px 120px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+  main section:first-child { padding: 40px 20px; }
+  main :is(h1, h2) { max-width: 18em; font: 400 clamp(32px, 4.4vw, 60px)/1.25 Title, "Microsoft YaHei UI", sans-serif; font-synthesis: none; letter-spacing: -.01em; text-wrap: balance; white-space: normal; overflow: visible; margin: 0; }
+  main :lang(zh) { word-break: keep-all; }
+  main h1 { font-size: clamp(56px, 7.4vw, 104px); line-height: 1.1; }
+  :is(#newer, #latest) h1 { font-size: clamp(36px, 5.2vw, 72px); }
+  main .tell { max-width: 32em; margin: 14px auto 0; font-size: clamp(18px, 1.6vw, 22px); text-wrap: balance; word-break: normal; }
+  main .fine { max-width: 40em; margin-inline: auto; font-size: 15px; line-height: 1.8; color: var(--quiet); text-wrap: balance; }
+  i { font-style: normal; }
+  #spot { width: min(816px, 100vw - 28px); aspect-ratio: 680 / 196; margin-bottom: clamp(36px, 7vh, 84px); }
+  .get { display: inline-flex; align-items: center; height: 52px; margin: 34px 0 18px; padding: 0 30px; border-radius: 26px; background: var(--text); color: var(--page); font-size: 17px; font-weight: 600; text-decoration: none; transition: opacity .2s; }
+  .get:hover { opacity: .8; }
+  a { color: inherit; }
+  :focus-visible { outline: 2px solid currentColor; outline-offset: 4px; border-radius: 6px; }
+  .get:focus-visible { border-radius: 26px; }
 
-/* The four styles. */
-.styles { padding-block: clamp(56px, 7vw, 96px); }
-.styles .stage { margin: clamp(28px, 4vw, 44px) calc(50% - min(450px, 50vw - 8px)) 8px; }
-.pick { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px 28px; }
-fieldset { display: flex; border: 0; padding: 4px; border-radius: 26px; background: #0c2f7c; }
-fieldset label { position: relative; }
-fieldset input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
-fieldset span { display: flex; align-items: center; min-height: 44px; padding: 0 clamp(12px, 3.4vw, 22px); border-radius: 22px; font-size: 16px; white-space: nowrap; }
-fieldset [lang] { padding: 0; min-height: 0; }
-fieldset input:checked + span { background: #fff; color: #14161a; }
-fieldset input:focus-visible + span { outline: 3px solid #fff; outline-offset: 3px; }
-fieldset:disabled { opacity: .55; }
+  .scales { width: min(1080px, 100%); display: grid; gap: clamp(110px, 19vh, 180px); }
+  .scale { position: relative; height: 14px; border-radius: 7px; background: var(--line); }
+  .scale i { position: absolute; top: 0; height: 100%; }
+  .scale i:first-child { left: 0; border-radius: 7px 0 0 7px; background: var(--text); }
+  .scale .more { background: var(--go); border-radius: 0 7px 7px 0; }
+  .scale .less { top: 5px; height: 4px; background: var(--slow); }
+  .scale b { position: absolute; top: -14px; bottom: -14px; width: 5px; margin-left: -2.5px; border-radius: 3px; background: var(--text); box-shadow: 0 0 0 5px var(--page); }
 
-/* What it does not do, and what to know first. */
-.quiet { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 28px clamp(32px, 6vw, 96px); }
-.quiet p + p { margin-top: 16px; }
-.know { border-top: 1px solid var(--line); }
-.know dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 34px clamp(32px, 6vw, 88px); margin-top: clamp(28px, 4vw, 48px); }
-.know dt { font: 20px/1.35 Title, "Microsoft YaHei UI", sans-serif; }
-.know dd { margin-top: 6px; color: var(--soft); }
-code { overflow-wrap: anywhere; font: 14px/1.5 "Cascadia Mono", Consolas, monospace; }
-@media (max-width: 760px) { .quiet, .know dl { grid-template-columns: minmax(0, 1fr); } }
-footer { padding-block: 44px !important; border-top: 1px solid var(--line); color: var(--soft); font-size: 15px; }
-footer nav { display: flex; flex-wrap: wrap; gap: 0 24px; color: var(--ink); }
-footer p { margin-top: 8px; max-width: 64em; }
+  .scale span[style] { position: absolute; white-space: nowrap; font: 400 clamp(17px, 1.7vw, 24px)/1.4 Title, "Microsoft YaHei UI", sans-serif; }
+  .above { bottom: 38px; translate: -50%; }
+  .below { top: 34px; }
+
+  fieldset { display: flex; flex-wrap: wrap; justify-content: center; border: 0; }
+  #looks { gap: 0 clamp(18px, 4.5vw, 64px); font: 400 clamp(28px, 4.4vw, 60px)/1.5 Title, "Microsoft YaHei UI", sans-serif; }
+  #themes { gap: 28px; margin-top: 22px; font-size: 19px; }
+  fieldset label { position: relative; min-height: 44px; }
+  fieldset input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+  fieldset label > span { color: var(--quiet); opacity: .6; transition: opacity .2s, color .2s; }
+  fieldset label:hover > span { opacity: 1; }
+  fieldset input:checked + span { color: var(--text); opacity: 1; }
+  fieldset input:focus-visible + span { outline: 2px solid; outline-offset: 4px; border-radius: 6px; }
+  fieldset:disabled { opacity: .3; }
+
+  footer { padding: 0 20px 36px; text-align: center; font-size: 14px; color: var(--quiet); }
+  footer p { max-width: 60em; margin: 4px auto 0; font-size: 12px; }
+  footer :is(a, button) { display: inline-flex; align-items: center; min-height: 44px; margin: 0 10px; border: 0; background: none; color: var(--text); font: inherit; text-decoration: none; cursor: pointer; }
+  footer :is(a, button):hover { text-decoration: underline; text-underline-offset: .25em; }
+  @media (max-width: 600px) { main section { padding-top: 160px; } main section:first-child { padding: 24px 14px; } .scale .below { top: 26px; } }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
 <body>
-
-<header class="desk top">
-  <div class="stage"><iframe src="island/index.html?look=notch&amp;theme=dark&amp;edge=top&amp;play=1" title="Bobu" scrolling="no"></iframe></div>
-  <nav>
-    <b><img src="white.svg" alt="">Bobu</b>
-    <a href="https://github.com/tinqiao-oss/bobu">GitHub</a>
-    <button type="button" id="lang"><span lang="zh-CN">English</span><span lang="en">中文</span></button>
-  </nav>
-
-  <div class="say" id="intro">
-    <h1><span lang="zh-CN">几个 AI 同时干活，看一眼就够</span><span lang="en">All your coding agents at a glance</span></h1>
-    <div>
-      <p lang="zh-CN">Bobu 是 Windows 桌面上的一个小窗：谁在等你、哪些任务在跑、这周的额度够不够用，都在里面。支持 Claude Code、Codex、Antigravity 和 Grok Build。</p>
-      <p lang="en">Bobu is a small island on the Windows desktop. It shows who is waiting for you, what is running, and whether this week’s quotas will last. For Claude Code, Codex, Antigravity and Grok Build.</p>
-      <div class="act">
-        <a class="get" href="download/Bobu-{{version}}-setup.exe" download><span lang="zh-CN">下载 Bobu {{version}}</span><span lang="en">Download Bobu {{version}}</span></a>
-      </div>
-      <p lang="zh-CN">免费开源。64 位 Windows 10 或 11，{{size}} MB。<span class="phone">手机上装不了，请用电脑打开 bobu.tools。</span></p>
-      <p lang="en">Free and open source. 64-bit Windows 10 or 11, {{size}} MB. <span class="phone">It does not run on a phone: open bobu.tools on your computer.</span></p>
-    </div>
-  </div>
-
-  <div class="say" id="newer" hidden>
-    <div>
-      <h1><span lang="zh-CN">有新版本 {{version}}</span><span lang="en">Bobu {{version}} is out</span></h1>
-      <div class="act">
-        <a class="get" href="download/Bobu-{{version}}-setup.exe" download><span lang="zh-CN">下载 {{version}}</span><span lang="en">Download {{version}}</span></a>
-        <span lang="zh-CN">你现在用的是 <span class="yours"></span></span><span lang="en">You have <span class="yours"></span></span>
-      </div>
-      <p lang="zh-CN">下载后双击运行就行，不用先退出 Bobu，设置都会保留。</p>
-      <p lang="en">Run it when it is downloaded. There is no need to quit Bobu first, and your settings stay.</p>
-    </div>
-    <div class="what"></div>
-  </div>
-
-  <div class="say" id="latest" hidden>
-    <div>
-      <h1><span lang="zh-CN">已经是最新版了</span><span lang="en">You have the latest version</span></h1>
-      <p style="margin-top:14px"><span lang="zh-CN">你现在用的是 <span class="yours"></span>，不用更新。</span><span lang="en">Bobu <span class="yours"></span>. There is nothing to update.</span></p>
-    </div>
-    <div class="what"></div>
-  </div>
-
-  <!-- Written anew for every version. -->
-  <template id="changes">
-    <h3><span lang="zh-CN">{{version}} 改了什么</span><span lang="en">New in {{version}}</span></h3>
-    <ul class="changes" lang="zh-CN">
-      <li>Claude 额度默认不查，在托盘菜单里确认后才会查。</li>
-      <li>升级时不再改动「开机自动启动」的设置。</li>
-      <li>卸载时会清掉界面缓存，约 40 MB。</li>
-    </ul>
-    <ul class="changes" lang="en">
-      <li>Claude quota is off until you confirm it in the tray menu.</li>
-      <li>An update no longer changes whether Bobu starts with Windows.</li>
-      <li>Uninstalling removes the cache of the island, about 40 MB.</li>
-    </ul>
-  </template>
-</header>
-
+<div id="host"><!-- island --></div>
 <main>
-<section class="band">
-  <div class="in">
-    <h2><span lang="zh-CN">额度够不够用，看刻度在哪边</span><span lang="en">Will the quota last? Look at the tick</span></h2>
-    <p class="lead" lang="zh-CN">光知道还剩多少没用，还要看离重置有多久。每条额度上都有一道刻度，标着这周还剩多少时间。</p>
-    <p class="lead" lang="en">What is left says little without the time until it resets. The tick on every quota shows how much of the week is left.</p>
-    <div class="read">
-      <div>
-        <h3><span lang="zh-CN">有富余</span><span lang="en">Some to spare</span><span>74%</span></h3>
-        <div class="meter"><i class="left" style="--a:0;--b:51"></i><i class="spare" style="--a:51;--b:74"></i><b style="--a:51"></b></div>
-        <ul>
-          <li><span class="key tick"></span><span lang="zh-CN">这周还剩 51% 的时间</span><span lang="en">51% of the week is left</span></li>
-          <li><span class="key spare"></span><span lang="zh-CN">绿色超出刻度，是多出来的，可以放心用</span><span lang="en">Green goes beyond the tick: it is extra, so use it</span></li>
-        </ul>
-      </div>
-      <div>
-        <h3><span lang="zh-CN">用快了</span><span lang="en">Used too fast</span><span>38%</span></h3>
-        <div class="meter"><i class="left" style="--a:0;--b:38"></i><i class="gap" style="--a:38;--b:60"></i><b style="--a:60"></b></div>
-        <ul>
-          <li><span class="key"></span><span lang="zh-CN">粗的是还剩的额度，没够到刻度</span><span lang="en">The thick part is what is left. It ends before the tick</span></li>
-          <li><span class="key gap"></span><span lang="zh-CN">黄色细线是提前用掉的，照这样会不够</span><span lang="en">The thin yellow line is used up already: at this pace it will not last</span></li>
-        </ul>
-      </div>
+  <section data-view="open">
+    <div id="spot"></div>
+    <div id="intro">
+      <h1>Bobu</h1>
+      <p class="tell"><span lang="zh-CN">哪个 AI 在等你，哪些还在跑，额度够不够，看一眼就知道。</span><span lang="en">See which agents need you, what’s running, and whether your quota will last.</span></p>
+      <a class="get" href="download/Bobu-{{version}}-setup.exe" download><span lang="zh-CN">下载</span><span lang="en">Download</span></a>
+      <p class="fine"><span lang="zh-CN">Windows 10 / 11，免费开源</span><span lang="en">Windows 10 / 11, free and open source</span><br>Claude Code · Codex · Antigravity · Grok Build</p>
     </div>
-  </div>
-</section>
-
-<section class="band desk styles">
-  <div class="in">
-    <h2><span lang="zh-CN">挑一个顺眼的样子</span><span lang="en">Pick the look you like</span></h2>
-    <div class="stage"><iframe id="demo" src="island/index.html" title="Bobu" loading="lazy" scrolling="no"></iframe></div>
-    <form class="pick">
-      <fieldset aria-label="Style">
-        <label><input type="radio" name="look" value="plain" checked><span><span lang="zh-CN">简洁</span><span lang="en">Plain</span></span></label>
+    <!-- For whoever comes from Bobu itself. -->
+    <div id="newer" hidden>
+      <h1><span lang="zh-CN">有新版本 {{version}}</span><span lang="en">Bobu {{version}} is out</span></h1>
+      <p class="tell"><span lang="zh-CN">你现在用的是 <i class="yours"></i>。装上就行，设置都会保留。</span><span lang="en">You’re on <i class="yours"></i>. Just install it, your settings stay.</span></p>
+      <a class="get" href="download/Bobu-{{version}}-setup.exe" download><span lang="zh-CN">下载</span><span lang="en">Download</span></a>
+      <p class="fine"><a href="https://github.com/tinqiao-oss/bobu/releases/tag/v{{version}}"><span lang="zh-CN">改了什么</span><span lang="en">What’s new</span></a></p>
+    </div>
+    <div id="latest" hidden>
+      <h1><span lang="zh-CN">已经是最新版了</span><span lang="en">You’re up to date</span></h1>
+      <p class="tell"><span lang="zh-CN">你现在用的是 <i class="yours"></i>。</span><span lang="en">You’re on <i class="yours"></i>.</span></p>
+    </div>
+    <p class="fine hint" hidden><span lang="zh-CN">安装包还没签名。Windows 提示「未知发布者」时，点「更多信息」，再点「仍要运行」。</span><span lang="en">The installer isn’t signed yet. If Windows warns about an unknown publisher, choose “More info”, then “Run anyway”.</span></p>
+  </section>
+  <section data-view="open">
+    <div class="scales">
+      <div class="scale"><i style="width:51%"></i><i class="more" style="left:51%;width:23%"></i><b style="left:51%"></b>
+        <span class="above" style="left:51%"><span lang="zh-CN">这周还剩的时间</span><span lang="en">Left of the week</span></span><span class="below" style="left:0"><span lang="zh-CN">还剩的额度</span><span lang="en">Quota left</span></span><span class="below" style="left:calc(51% + 14px)"><span lang="zh-CN">有富余</span><span lang="en">To spare</span></span></div>
+      <div class="scale"><i style="width:38%"></i><i class="less" style="left:38%;width:22%"></i><b style="left:60%"></b>
+        <span class="below" style="left:38%"><span lang="zh-CN">用快了</span><span lang="en">Too fast</span></span></div>
+    </div>
+  </section>
+  <section data-view="open">
+    <form>
+      <fieldset id="looks"><label><input type="radio" name="look" value="plain" checked><span><span lang="zh-CN">简洁</span><span lang="en">Plain</span></span></label>
         <label><input type="radio" name="look" value="dial"><span><span lang="zh-CN">仪表</span><span lang="en">Dial</span></span></label>
         <label><input type="radio" name="look" value="notch"><span><span lang="zh-CN">刘海</span><span lang="en">Notch</span></span></label>
-        <label><input type="radio" name="look" value="discs"><span><span lang="zh-CN">圆片</span><span lang="en">Discs</span></span></label>
-      </fieldset>
-      <fieldset aria-label="Theme" id="themes">
-        <label><input type="radio" name="theme" value="light" checked><span><span lang="zh-CN">浅色</span><span lang="en">Light</span></span></label>
-        <label><input type="radio" name="theme" value="dark"><span><span lang="zh-CN">深色</span><span lang="en">Dark</span></span></label>
-      </fieldset>
+        <label><input type="radio" name="look" value="discs"><span><span lang="zh-CN">圆片</span><span lang="en">Discs</span></span></label></fieldset>
+      <fieldset id="themes"><label><input type="radio" name="theme" value="light"><span><span lang="zh-CN">浅色</span><span lang="en">Light</span></span></label>
+        <label><input type="radio" name="theme" value="dark"><span><span lang="zh-CN">深色</span><span lang="en">Dark</span></span></label></fieldset>
     </form>
-  </div>
-</section>
-
-<section class="band">
-  <div class="in quiet">
-    <h2><span lang="zh-CN">只看，不插手</span><span lang="en">It looks, and touches nothing</span></h2>
-    <div lang="zh-CN">
-      <p>不装钩子，不改这些工具的配置，不读登录凭据。任务状态来自它们留在你电脑上的记录，额度问的是各家的官方命令行工具。</p>
-      <p>Bobu 自己不向外发送数据，也不会自己检查更新。</p>
-      <p>收起时约占一个处理器核心的 1%，内存 90～130 MB。</p>
-    </div>
-    <div lang="en">
-      <p>No hooks, no changes to the configuration of your agents, no reading of login credentials. What is running comes from the files the agents keep on your computer, and quotas from their official command-line tools.</p>
-      <p>Bobu itself sends nothing anywhere, and never looks for updates by itself.</p>
-      <p>While it is closed it takes about 1% of one processor core, and 90 to 130 MB of memory.</p>
-    </div>
-  </div>
-</section>
-
-<section class="band know">
-  <div class="in">
-    <h2><span lang="zh-CN">装之前先知道</span><span lang="en">Before you install it</span></h2>
-    <dl lang="zh-CN">
-      <div><dt>安装包还没有签名</dt><dd>Windows 可能提示「未知发布者」，点「更多信息」，再点「仍要运行」。开了「智能应用控制」的电脑可能直接拦下。</dd></div>
-      <div><dt>Claude 额度默认不查</dt><dd>想看的话，右键点托盘图标，选「查询 Claude 额度」。需要代理的，请先看<a href="https://github.com/tinqiao-oss/bobu/blob/main/README.zh-CN.md#额度">这段说明</a>。Claude 的任务一直能看到。</dd></div>
-      <div><dt>有些情况看不到</dt><dd>Codex 在等你批准时，仍显示为在跑。在 WSL、容器或另一台电脑里跑的智能体不会出现。</dd></div>
-      <div><dt>Antigravity 的额度要另装工具</dt><dd>只装桌面端时能看到任务，看不到额度，要再装它的命令行工具 agy。</dd></div>
-      <div><dt>用过的电脑还不多</dt><dd>它读的文件，各家都没有公开说明，工具一升级就可能读不出来。显示不对时，用菜单里的「反馈问题」告诉我们。</dd></div>
-      <div><dt>校验值（SHA-256）</dt><dd><code>{{sha256}}</code></dd></div>
-    </dl>
-    <dl lang="en">
-      <div><dt>The installer is not signed yet</dt><dd>Windows may warn about an unknown publisher: choose “More info”, then “Run anyway”. With Smart App Control on, Windows may block it.</dd></div>
-      <div><dt>Claude quota is off at first</dt><dd>To see it, right-click the tray icon and choose “Claude quota”. If you need a proxy, read <a href="https://github.com/tinqiao-oss/bobu#quotas">this</a> first. Claude tasks always show.</dd></div>
-      <div><dt>Some things it cannot see</dt><dd>Codex still shows as running while it waits for your approval. Agents in WSL, in a container or on another computer do not appear.</dd></div>
-      <div><dt>Antigravity needs one more tool for its quota</dt><dd>With only the desktop app you see its tasks. For the quota, install its command-line tool agy as well.</dd></div>
-      <div><dt>Few computers have run it so far</dt><dd>It reads files that the agents do not document, so an update of theirs can break it. If something looks wrong, choose “Report a problem” in the menu.</dd></div>
-      <div><dt>Checksum (SHA-256)</dt><dd><code>{{sha256}}</code></dd></div>
-    </dl>
-  </div>
-</section>
+  </section>
+  <section data-view="pill">
+    <h2><span lang="zh-CN">只看，不插手</span><span lang="en">Looks, never touches</span></h2>
+    <p class="tell"><span lang="zh-CN">不装钩子，不改配置，不读凭据。<br>Bobu 自己不向外发数据。</span><span lang="en">No hooks, no config changes, no reading credentials.<br>Bobu itself sends nothing out.</span></p>
+    <a class="get" href="download/Bobu-{{version}}-setup.exe" download><span lang="zh-CN">下载</span><span lang="en">Download</span></a>
+    <p class="fine hint" hidden><span lang="zh-CN">安装包还没签名。Windows 提示「未知发布者」时，点「更多信息」，再点「仍要运行」。</span><span lang="en">The installer isn’t signed yet. If Windows warns about an unknown publisher, choose “More info”, then “Run anyway”.</span></p>
+  </section>
 </main>
-
-<footer class="band">
-  <div class="in">
-    <nav>
-      <a href="https://github.com/tinqiao-oss/bobu"><span lang="zh-CN">源码</span><span lang="en">Source code</span></a>
-      <a href="https://github.com/tinqiao-oss/bobu/releases"><span lang="zh-CN">历史版本</span><span lang="en">All versions</span></a>
-      <a href="https://github.com/tinqiao-oss/bobu/issues"><span lang="zh-CN">反馈问题</span><span lang="en">Report a problem</span></a>
-      <a href="mailto:support@tinqiao.com">support@tinqiao.com</a>
-    </nav>
-    <p lang="zh-CN">北京亭桥科技有限公司，MIT 许可证。页面上小窗里的任务和数字是示例。Bobu 与 Anthropic、OpenAI、Google 和 xAI 没有关系，使用它们的名字和图标只是为了说明指的是哪个产品。</p>
-    <p lang="en">Beijing Tinqiao Technology Co., Ltd., MIT License. The tasks and numbers in the island on this page are examples. Bobu is not affiliated with Anthropic, OpenAI, Google or xAI. Their names and logos only say which product is meant.</p>
-  </div>
+<footer>
+  <button type="button" id="language"><span lang="zh-CN">English</span><span lang="en">中文</span></button><a href="https://github.com/tinqiao-oss/bobu">GitHub</a><a href="https://github.com/tinqiao-oss/bobu/issues"><span lang="zh-CN">反馈</span><span lang="en">Feedback</span></a><a href="mailto:support@tinqiao.com"><span lang="zh-CN">邮箱</span><span lang="en">Email</span></a>
+  <p><span lang="zh-CN">小窗里是示例数据。Bobu 与 Anthropic、OpenAI、Google、xAI 没有关系。北京亭桥科技有限公司，MIT 许可证。</span><span lang="en">The island shows example data. Bobu is not affiliated with Anthropic, OpenAI, Google or xAI. Beijing Tinqiao Technology Co., Ltd., MIT License.</span></p>
 </footer>
-
 <script>
 {
-  const $ = (id) => document.getElementById(id), root = document.documentElement;
-  const frames = [...document.querySelectorAll('iframe')], form = document.querySelector('.pick');
-  const tell = (frame, change) => frame.contentWindow.postMessage(change, '*');
-  const lang = () => (root.lang === 'en' ? 'en' : 'zh');
+  const $ = (id) => document.getElementById(id), root = document.documentElement, form = document.forms[0], dark = matchMedia('(prefers-color-scheme: dark)');
+  const parts = [...document.querySelectorAll('main section')];
+  // The part in front opens or closes the island.
+  addEventListener('scroll', () => {
+    const middle = innerHeight / 2, now = parts.find((p) => p.getBoundingClientRect().bottom > middle) ?? parts.at(-1);
+    island.show(now.dataset.view);
+  }, { passive: true });
 
-  // The island is as large as on a desktop, or as the screen allows.
-  const fit = new ResizeObserver((entries) => {
-    for (const { target, contentRect } of entries) {
-      target.firstElementChild.style.transform = `scale(${contentRect.width / 720})`;
-    }
-  });
-  for (const frame of frames) {
-    fit.observe(frame.parentElement);
-    frame.addEventListener('load', () => tell(frame, { lang: lang() }));
-    tell(frame, { lang: lang() });
-  }
+  // The page wears the theme of the island, which its own menu may change too.
+  const dress = ({ look, theme }) => {
+    const shade = theme === 'auto' ? (dark.matches ? 'dark' : 'light') : theme;
+    root.dataset.page = shade;
+    [form.elements.look.value, form.elements.theme.value, $('themes').disabled] = [look, shade, look === 'notch'];
+  };
+  addEventListener('island', (e) => dress(e.detail));
+  dark.addEventListener('change', () => island.set({}));
+  form.addEventListener('change', (e) => { island.set({ [e.target.name]: e.target.value }); island.peek(); });
+  dress({ look: 'plain', theme: 'auto' });
 
-  $('lang').addEventListener('click', () => {
-    root.lang = lang() === 'zh' ? 'en' : 'zh-CN';
+  $('language').addEventListener('click', () => {
+    const lang = root.lang === 'en' ? 'zh' : 'en';
+    root.lang = lang === 'zh' ? 'zh-CN' : 'en';
     try { localStorage.setItem('lang', root.lang); } catch {}
-    for (const frame of frames) tell(frame, { lang: lang() });
+    island.set({ lang });
   });
 
-  const dress = () => {
-    const look = form.elements.look.value;
-    $('themes').disabled = look === 'notch';
-    tell($('demo'), { look, theme: look === 'notch' ? 'dark' : form.elements.theme.value, view: 'open' });
-  };
-  form.addEventListener('change', dress);
-  // The browser may have kept what was picked before.
-  $('demo').addEventListener('load', dress);
-
-  // Opened by "Look for a newer version" in the menu: the first screen answers that.
+  // Bobu opens this page as #0.1.30. What follows the # never leaves the browser.
   const compare = () => {
-    const yours = /^#(\d+)\.(\d+)\.(\d+)$/.exec(location.hash), newest = '{{version}}'.split('.').map(Number);
-    let older = 0;
-    for (let i = 0; yours && i < 3; i++) older ||= newest[i] - yours[i + 1];
-    const now = !yours ? 'intro' : older > 0 ? 'newer' : 'latest';
+    const yours = /^#(\d+)\.(\d+)\.(\d+)$/.exec(location.hash), latest = '{{version}}'.split('.').map(Number);
+    let newer = 0;
+    for (let i = 0; yours && i < 3; i++) newer ||= latest[i] - yours[i + 1];
+    const now = !yours ? 'intro' : newer > 0 ? 'newer' : 'latest';
     for (const id of ['intro', 'newer', 'latest']) $(id).hidden = id !== now;
-    for (const n of document.querySelectorAll('.yours')) n.textContent = location.hash.slice(1);
-    if (yours) document.querySelector(`#${now} .what`).replaceChildren($('changes').content.cloneNode(true));
+    for (const e of document.querySelectorAll('.yours')) e.textContent = location.hash.slice(1);
   };
+  // Windows warns a few seconds later.
+  for (const a of document.querySelectorAll('.get')) a.addEventListener('click', () => {
+    for (const e of document.querySelectorAll('.fine')) e.hidden = !e.classList.contains('hint');
+  });
   addEventListener('hashchange', compare);
   compare();
 }

@@ -1,8 +1,8 @@
-"""Put bobu.tools together: python site/build.py Bobu-0.1.34-setup.exe [--font ResourceHanRoundedCN-Heavy.ttf] [--serve]
+"""Put bobu.tools together: python site/build.py Bobu-0.1.34-setup.exe [--font NotoSansSC-VF.woff2] [--serve]
 
 Writes build/site, ready to be uploaded. The island on the page is the one of the program, and the version is that
 of the installer. --font cuts the font of the titles down to the characters of the page: needed when a title gets
-new ones, and needs fonttools. --serve shows the page on this computer.
+new ones, and needs fonttools and brotli. --serve shows the page on this computer.
 """
 
 import argparse
@@ -20,8 +20,15 @@ OUT = REPO / "build/site"
 
 def cut(font):
     from fontTools import subset
-    text = "".join(sorted(set((SITE / "index.html").read_text("utf-8")) | {chr(c) for c in range(32, 127)}))
-    subset.main([str(font), f"--text={text}", "--flavor=woff", "--layout-features=*", f"--output-file={SITE / 'title.woff'}"])
+    from fontTools.ttLib import TTFont
+    from fontTools.varLib import instancer
+    titles = [m[0] for m in re.finditer(r"<(h1|h2|fieldset|div class=\"scale\")[ >].*?</(?:\1|div)>", (SITE / "index.html").read_text("utf-8"), re.S)]
+    options = subset.Options(flavor="woff2", layout_features=["kern", "liga", "palt", "halt"])
+    cutter = subset.Subsetter(options)
+    cutter.populate(text="".join(titles) + "".join(map(chr, range(32, 127))))
+    small = instancer.instantiateVariableFont(TTFont(font), {"wght": 560})
+    cutter.subset(small)
+    subset.save_font(small, SITE / "title.woff2", options)
 
 
 def main():
@@ -34,19 +41,19 @@ def main():
     if args.font:
         cut(args.font)
     shutil.rmtree(OUT, ignore_errors=True)
-    shutil.copytree(REPO / "desktop/ui", OUT / "island")
-    page = OUT / "island/index.html"
-    html = page.read_text("utf-8")
-    assert '<script type="module"' in html
-    page.write_text(html.replace('<script type="module"', '<script src="../host.js"></script>\n<script type="module"'), "utf-8")
-    for name in ("host.js", "title.woff", "title-LICENSE.txt", "wallpaper.svg"):
+    shutil.copytree(REPO / "desktop/ui", OUT / "island", ignore=shutil.ignore_patterns("logos", "index.html"))
+    shutil.copytree(REPO / "desktop/ui/logos", OUT / "logos")
+    for name in ("host.js", "title.woff2", "title-LICENSE.txt"):
         shutil.copy2(SITE / name, OUT)
-    for name in ("black.svg", "white.svg"):
-        shutil.copy2(REPO / "icon" / name, OUT)
+    shutil.copy2(REPO / "icon/black.svg", OUT)
     (OUT / "download").mkdir()
     shutil.copy2(args.setup, OUT / "download")
     data = args.setup.read_bytes()
     text = (SITE / "index.html").read_text("utf-8")
+    # The page is its screen, so the island is part of the page.
+    island = re.search(r"<main (id=\"island\".*)</main>", (REPO / "desktop/ui/index.html").read_text("utf-8"), re.S)[1]
+    assert "<!-- island -->" in text
+    text = text.replace("<!-- island -->", f"<div {island}</div>")
     for key, value in {"version": version, "size": f"{len(data) / 1e6:.1f}", "sha256": hashlib.sha256(data).hexdigest()}.items():
         text = text.replace("{{" + key + "}}", value)
     assert "{{" not in text
