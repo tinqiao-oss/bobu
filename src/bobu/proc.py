@@ -4,6 +4,8 @@ import os
 import sys
 from pathlib import Path
 
+from .store import is_file
+
 
 def process_started_at(pid):
     if not isinstance(pid, int) or not 0 < pid < 2**32:
@@ -132,7 +134,7 @@ def _shell_parents(pid):
     if sys.platform != "win32" or not (path := _program(pid)):
         return {}
     ps = Path(path).with_name("ps.exe")
-    if not ps.is_file() or not ps.with_name("msys-2.0.dll").is_file():
+    if not is_file(ps) or not is_file(ps.with_name("msys-2.0.dll")):
         return {}
     try:
         # It looks at its input when it starts, and would hang on ours while the feed waits for a line there.

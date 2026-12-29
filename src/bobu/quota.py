@@ -21,7 +21,7 @@ from pathlib import Path
 
 from . import __version__
 from .paths import state_dir
-from .store import atomic_json, read_json, reject_constant, seconds
+from .store import atomic_json, is_file, kind, read_json, reject_constant, seconds
 
 PROVIDERS = ("claude", "codex", "antigravity", "grok")
 _ARGS = {"codex": ["app-server"], "antigravity": ["usage", "--json"], "grok": ["usage", "--json"],
@@ -248,7 +248,7 @@ def _command(provider, cmd):
         # Do not let a project-local executable shadow the CLI on PATH.
         candidates = (Path(folder) / (name + ext) for folder in os.get_exec_path()
                       if os.path.isabs(folder) for ext in (".exe", ".cmd"))
-        exe = next((str(file) for file in candidates if file.is_file()), None)
+        exe = next((str(file) for file in candidates if is_file(file)), None)
     else:
         exe = shutil.which(name)
     if not exe:
@@ -256,7 +256,7 @@ def _command(provider, cmd):
         home = Path.home()
         folders = {"agy": (home / ".gemini/bin", Path(os.getenv("LOCALAPPDATA") or home / "AppData/Local") / "agy/bin", home / ".local/bin"),
                    "claude": (home / ".local/bin",), "grok": (home / ".grok/bin",)}.get(name, ())
-        exe = next((str(file) for folder in folders for file in (folder / (name + ".exe"), folder / name) if file.is_file()), None)
+        exe = next((str(file) for folder in folders for file in (folder / (name + ".exe"), folder / name) if is_file(file)), None)
     if not exe:
         raise FileNotFoundError(name)
     if os.name == "nt" and exe.lower().endswith((".cmd", ".bat")):
@@ -265,12 +265,20 @@ def _command(provider, cmd):
     return [exe, *_ARGS[provider]]
 
 
+def switched_off(provider, config=None):
+    """Whether the config file says so. This does not look for the command."""
+    try:
+        return _override(provider, config) is None
+    except (OSError, ValueError, RecursionError):
+        return False
+
+
 def command_kind(provider, config=None):
     """How the command would be found, without saying where it is."""
     try:
         cmd = _override(provider, config)
     except (OSError, ValueError, RecursionError) as error:
-        return f"invalid config file ({type(error).__name__})"
+        return f"invalid config file ({kind(error)})"
     try:
         return "switched off" if cmd is None else "from the config file" if cmd else _command(provider, cmd) and "found"
     except FileNotFoundError:
@@ -461,7 +469,7 @@ def refresh_quota(provider, config=None):
         try:
             cmd = _override(provider, config)
         except (OSError, ValueError, RecursionError) as error:
-            return f"Failed ({type(error).__name__}). Check the config file."
+            return f"Failed ({kind(error)}). Check the config file."
         if cmd is None:
             return "Disabled"
         try:
@@ -489,6 +497,6 @@ def refresh_quota(provider, config=None):
     except (TimeoutError, subprocess.TimeoutExpired):
         return "Timed out. Check the official CLI."
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
-        return f"Failed ({type(error).__name__}). Check the official CLI."
+        return f"Failed ({kind(error)}). Check the official CLI."
     finally:
         _LOCKS[provider].release()

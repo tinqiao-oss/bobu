@@ -31,10 +31,26 @@ def clean(value):
     return None
 
 
+def is_file(path):
+    """pathlib raises if the file is there but may not be looked at, or its drive is locked or does not answer."""
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
+def kind(error):
+    """The class of an error, and the number that the system gave it."""
+    for name, label in (("winerror", "WinError"), ("errno", "errno")):
+        if isinstance(number := getattr(error, name, None), int):
+            return f"{type(error).__name__}, {label} {number}"
+    return type(error).__name__
+
+
 def trace(error):
     """What went wrong and where, without the message, which may quote a path or a title."""
     files = [(Path(step.filename), step.lineno) for step in traceback.extract_tb(error.__traceback__)]
-    return f"{type(error).__name__} at " + ", ".join(f"{file.name}:{line}" for file, line in files if file.parent.name == "bobu")
+    return f"{kind(error)} at " + ", ".join(f"{file.name}:{line}" for file, line in files if file.parent.name == "bobu")
 
 
 def atomic_json(path, data):

@@ -1,3 +1,4 @@
+import os
 import re
 from datetime import datetime
 from pathlib import Path
@@ -16,6 +17,12 @@ class Version(LocalCase):
 
 
 class Storage(LocalCase):
+    def test_errors_tell_their_number_but_not_their_message(self):
+        locked = OSError(22, "secret", "secret", 1920)
+        self.assertEqual(store.kind(locked), "OSError, WinError 1920" if os.name == "nt" else "OSError, errno 22")
+        self.assertEqual(store.kind(PermissionError(13, "secret")), "PermissionError, errno 13")
+        self.assertEqual([store.kind(error("secret")) for error in (OSError, ValueError)], ["OSError", "ValueError"])
+
     def test_paths_and_plain_text(self):
         self.assertEqual(state_dir(), self.root)
         path = self.root / "deep/a.json"

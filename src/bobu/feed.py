@@ -13,7 +13,7 @@ import threading
 import time
 
 from .live import Live
-from .quota import MISSING, PROVIDERS, WEEK, command_kind, read_quotas, refresh_quota, stop_all, unreadable_since
+from .quota import MISSING, PROVIDERS, WEEK, read_quotas, refresh_quota, stop_all, switched_off, unreadable_since
 
 FRESH = 600
 # Whose command-line tool was not found when its quota was last to be refreshed.
@@ -88,7 +88,7 @@ def feed(interval=1.0, config=None):
         now = time.time()
         with lock:
             if asked or check_config:
-                claude_disabled = command_kind("claude", config) == "switched off"
+                claude_disabled = switched_off("claude", config)
                 check_config = False
             enabled = claude_quota and not claude_disabled
             refresh_now, asked = asked, False

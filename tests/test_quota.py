@@ -19,6 +19,9 @@ def script(program):
     return patch.object(quota, "binary", return_value=[sys.executable, "-I", "-S", "-c", program])
 
 
+GONE = "FileNotFoundError, " + ("WinError 2" if os.name == "nt" else "errno 2")
+
+
 class Isolation(LocalCase):
     def test_no_installed_agent_can_be_found(self):
         for provider in quota.PROVIDERS:
@@ -133,6 +136,33 @@ sys.exit(subprocess.run([sys.executable, "-I", "-S", *sys.argv[1:]],
         target.unlink()
         self.assert_closed()
 
+    def test_a_command_that_nobody_may_look_at(self):
+        """The file is there, but Windows does not let anybody look: no permission, a locked drive, a virus scanner."""
+        look, locked = Path.is_file, set()
+
+        def refuse(path, **more):
+            if path.parent in locked:
+                raise PermissionError(13, "Access is denied", str(path), 5)
+            return look(path, **more)
+
+        home = self.home / ".local/bin"
+        folders = [self.home / name for name in ("first", "second")] if os.name == "nt" else []
+        for folder in (*folders, home):
+            folder.mkdir(parents=True)
+            (folder / "claude.exe").touch()
+        with patch.object(Path, "is_file", refuse), patch.dict(os.environ, PATH=os.pathsep.join(map(str, folders))):
+            for folder in (*folders, home):
+                self.assertEqual(Path(quota.binary("claude")[0]).parent, folder)
+                locked.add(folder)
+            self.assertEqual(quota.command_kind("claude"), "not found")
+            self.assertEqual(quota.refresh_quota("claude"), quota.MISSING)
+        # At its start the feed only wants to know what the config file says.
+        with patch.object(quota, "_command", side_effect=PermissionError) as lookup:
+            self.assertFalse(quota.switched_off("claude"))
+            store.atomic_json(self.config, {"commands": {"claude": None}})
+            self.assertTrue(quota.switched_off("claude"))
+            lookup.assert_not_called()
+
     def test_batch_commands_on_windows(self):
         if os.name != "nt":
             self.skipTest("Windows batch files")
@@ -200,7 +230,7 @@ sys.exit(subprocess.run([sys.executable, "-I", "-S", *sys.argv[1:]],
         store.atomic_json(self.config, {"commands": {"claude": None}})
         with patch("builtins.print") as output, patch("subprocess.Popen") as spawn:
             self.assertEqual(cli.main(args), 1)
-            output.assert_called_once_with("claude: Failed (FileNotFoundError). Check the config file.")
+            output.assert_called_once_with(f"claude: Failed ({GONE}). Check the config file.")
             spawn.assert_not_called()
         cmd = [sys.executable, "-I", "-S", "-c", "print('Current week (all models): 15% used')"]
         store.atomic_json(path, {"commands": {"claude": cmd}})
@@ -284,7 +314,7 @@ sys.exit(subprocess.run([sys.executable, "-I", "-S", *sys.argv[1:]],
         for private in ("secret", str(self.home), self.home.name, Path.home().name):
             self.assertNotIn(private, text)
         self.assertIn("command: invalid config file (JSONDecodeError)", self.with_config("{"))
-        self.assertIn("command: invalid config file (FileNotFoundError)", doctor.report(str(self.home / "none")))
+        self.assertIn(f"command: invalid config file ({GONE})", doctor.report(str(self.home / "none")))
         quota.atomic_json(quota.path("claude"), {"at": time.time(), "pools": {}})
         self.assertIn("no weekly limit read 0 min ago", doctor.report())
 
@@ -336,7 +366,7 @@ sys.exit(subprocess.run([sys.executable, "-I", "-S", *sys.argv[1:]],
         for flag in (None, "1", "true"):
             store.atomic_json(self.config, {})
             with patch.dict(os.environ, {"BOBU_HIDDEN": ""}), patch.object(feed.threading, "Thread") as thread, \
-                    patch.object(feed, "command_kind", wraps=quota.command_kind) as kind, patch.object(feed, "refresh") as refresh, \
+                    patch.object(feed, "switched_off", wraps=quota.switched_off) as kind, patch.object(feed, "refresh") as refresh, \
                     patch("builtins.print") as output, patch.object(feed.time, "sleep") as sleep:
                 os.environ.pop("BOBU_CLAUDE_QUOTA", None)
                 if flag is not None:
