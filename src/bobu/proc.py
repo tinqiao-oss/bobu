@@ -100,6 +100,17 @@ def any_named(starts):
         return True
 
 
+def oldest(starts):
+    """When the programs whose names start like this began, the one that runs longest. None if none runs."""
+    import subprocess
+
+    try:
+        pids = [pid for pid, (_, name) in _table().items() if name.lower().startswith(starts)]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return min(filter(None, map(process_started_at, pids)), default=None)
+
+
 def started_before(name, when):
     """The process of this program that began last before that time, but not long before."""
     import subprocess

@@ -226,6 +226,13 @@ class CodexSessions(LocalCase):
 
 
 class AntigravitySessions(LocalCase):
+    def setUp(self):
+        super().setUp()
+        # Or it would find the one that runs on this computer.
+        programs = patch("bobu.proc.oldest", return_value=None)
+        self.oldest = programs.start()
+        self.addCleanup(programs.stop)
+
     def add(self, name, *rows):
         path = self.home / ".gemini" / name / "conversation_summaries.db"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -305,6 +312,28 @@ class AntigravitySessions(LocalCase):
               "WHERE conversation_id = 'child'")
         self.assertEqual(rows(1000), {"child": ("running", 1000, 0)})
         self.assertEqual(rows(1000 + live.SILENT), {})
+        self.assertFalse(reader.odd)
+
+    def test_waiting_for_a_command_that_takes_hours(self):
+        """Nothing is written meanwhile. The mark alone does not tell, since a program that was killed leaves it, too."""
+        self.add("antigravity", ("waits", "Game", "", 4000, 9000, "", 1), ("child", "", "", 4000, 9000, "waits", 1),
+                 ("left", "Left behind", "", 6000, 9000, "", 1), ("over", "", "", 4000, 9000))
+        self.add("antigravity-cli", ("undated", "", "", NOW, NOW, "", 1))
+        for sid in ("waits", "left", "over"):
+            self.steps(sid, (132, 2), (15, 3))
+        clock = patch("time.monotonic", return_value=5)
+        moment = clock.start()
+        self.addCleanup(clock.stop)
+        reader = live.Antigravity()
+        rows = lambda: [(r["id"][12:], r["state"], NOW - r["since"], len(r.get("subs", ()))) for r in reader.rows(NOW)]
+        # Not running, begun again since then, and there all the time.
+        for began, found in ((None, []), (NOW - 60, []), (NOW - 5000, [("waits", "running", 9000, 1)])):
+            self.oldest.return_value = began
+            for _ in range(2):
+                self.assertEqual(rows(), found)
+            moment.return_value += 11
+        # Looking at all processes takes a while, so not every time.
+        self.assertEqual(self.oldest.call_count, 3)
         self.assertFalse(reader.odd)
 
     def test_the_copy_in_the_other_index_does_not_count(self):
@@ -745,6 +774,14 @@ class ReportedRuns(LocalCase):
 
 
 class Subagents(LocalCase):
+    def test_when_a_program_began(self):
+        with patch("bobu.proc._table", return_value={os.getpid(): (1, "Agy.exe"), 2: (1, "agy"), 3: (1, "code.exe")}), \
+                patch("bobu.proc.process_started_at", {os.getpid(): 70, 2: 50, 3: 9}.get):
+            self.assertEqual(proc.oldest(("antigravity", "agy")), 50)
+            self.assertIsNone(proc.oldest("grok"))
+        with patch("bobu.proc._table", side_effect=OSError):
+            self.assertIsNone(proc.oldest("agy"))
+
     def test_claude_lists_the_unfinished_ones(self):
         folder = self.home / ".claude/projects/site"
         for name, age, extra in (("a", 5, {}), ("b", 5, {"finished": True}), ("c", 5000, {})):

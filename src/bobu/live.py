@@ -527,6 +527,7 @@ class Antigravity:
         self.last = {}
         self.asking = None
         self.busy = {}
+        self.looked, self.program = float("-inf"), None
 
     def answer(self, path):
         """The model of the last answer, and how full the context was then. Generations are protobuf: field 1 holds
@@ -603,6 +604,16 @@ class Antigravity:
         except OSError:
             return False
 
+    def works(self, active):
+        """Whether a conversation that is marked as busy, but was last active long ago, still waits for something, such
+        as a command that takes hours. A program that was killed leaves that mark behind, and then none has been there
+        since before that time."""
+        if not active:
+            return False
+        if time.monotonic() - self.looked > Databases.TRUSTED:
+            self.looked, self.program = time.monotonic(), proc.oldest(("antigravity", "agy"))
+        return self.program is not None and self.program < active
+
     def missing(self, error):
         # Not when it is only busy.
         if "no such" in str(error):
@@ -631,7 +642,10 @@ class Antigravity:
                 if "CLI" in str(source):
                     headless.add(session)
                 began = self.busy[path].get(session, 0)
-                if str(modified) <= since and now - began >= SILENT or self.copied(path, session):
+                active = max(seconds(f"{str(modified)[:19]}+00:00") or 0, began)
+                if busy and now - active >= SILENT:
+                    busy = self.works(active)
+                if str(modified) <= since and not busy or self.copied(path, session):
                     continue
                 # Whatever it did or asked, nobody waits for it any more.
                 if busy and self.killed(path.parent, session):
@@ -645,7 +659,7 @@ class Antigravity:
                     self.odd = True
                 if parent:
                     log = path.parent / "conversations" / f"{session}.db"
-                    if modified and now - modified < SILENT and (busy or now - modified < self.quiet(log)):
+                    if modified and (busy or now - modified < self.quiet(log)):
                         subs.setdefault(parent, {})[session] = clean(title) or clean(agent) or "", self.answer(log)[0]
                     continue
                 if clean(session) and modified and (session not in found or modified > found[session][0]):
@@ -654,12 +668,12 @@ class Antigravity:
             if not busy and session in headless:
                 continue
             path = folder / "conversations" / f"{session}.db"
-            if now - modified >= SILENT and self.asking is not None and session not in self.asking:
+            if not busy and now - modified >= SILENT and self.asking is not None and session not in self.asking:
                 continue
             state = self.state(path, busy)
             if state == "waiting":
                 asking.add(session)
-            if now - modified >= (SILENT if state == "running" else DONE_FOR) and state != "waiting":
+            if now - modified >= DONE_FOR and state not in ("running", "waiting"):
                 continue
             # Closed with the question still open: nobody waits any more.
             if state == "waiting" and now - modified >= SILENT and not proc.any_named(("antigravity", "agy")):
