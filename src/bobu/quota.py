@@ -117,14 +117,15 @@ def parse_grok(result):
 
 
 def claude_reset(text, now):
-    """"Dec 29, 12pm": local time without a year, so take the one that falls in the coming week."""
-    found = re.match(r"([A-Z][a-z]{2}) (\d+)(?:, | at )(\d+)(?::(\d+))?(am|pm)", text)
+    """"Dec 29, 12pm" is local time, and only a date in another year has one: "Jan 5, 2027, 12pm". Without it, take
+    the year in which the date falls in the coming week."""
+    found = re.match(r"([A-Z][a-z]{2}) (\d+)(?:, (\d{4}))?(?:, | at )(\d+)(?::(\d+))?(am|pm)", text)
     if not found or found[1] not in MONTHS:
         return None
     month, day = MONTHS.index(found[1]) + 1, int(found[2])
-    hour, minute = int(found[3]) % 12 + 12 * (found[5] == "pm"), int(found[4] or 0)
+    hour, minute = int(found[4]) % 12 + 12 * (found[6] == "pm"), int(found[5] or 0)
     year = datetime.fromtimestamp(now).year
-    for candidate in (year, year + 1):
+    for candidate in (int(found[3]),) if found[3] else (year, year + 1):
         try:
             stamp = datetime(candidate, month, day, hour, minute).timestamp()
         except ValueError:

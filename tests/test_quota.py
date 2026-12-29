@@ -417,9 +417,17 @@ class Quotas(LocalCase):
             {"claude": {"left": 98.0, "resets": int(datetime(2027, 1, 2, 0, 30).timestamp())}},
         )
         self.assertIsNone(quota.parse_claude("Current week (all models): 0% used\nOther · resets Jan 2, 12pm")["claude"]["resets"])
+        # In the last days of a year.
+        text = ("Current session: 15% used \u00b7 2h 35m of 5h \u00b7 resets Dec 29, 4pm (Asia/Singapore)\n"
+                "Current week (all models): 1% used \u00b7 resets Jan 5, 2027, 12pm (Asia/Singapore)\n")
+        self.assertEqual(quota.parse_claude(text, datetime(2026, 12, 29, 13, 35).timestamp())["claude"],
+                         {"left": 99.0, "resets": int(datetime(2027, 1, 5, 12).timestamp()),
+                          "short": {"left": 85.0, "resets": int(datetime(2026, 12, 29, 16).timestamp())}})
         with self.assertRaises(ValueError):
             quota.parse_claude("Please log in")
         for words, expected in {"Dec 29, 12pm (X)": datetime(2026, 12, 29, 12), "Dec 29 at 4:05pm": datetime(2026, 12, 29, 16, 5),
+                                "Jan 2, 2027, 12pm (X)": datetime(2027, 1, 2, 12), "Jan 2, 2027 at 1:05am": datetime(2027, 1, 2, 1, 5),
+                                "Jan 2, 2028, 12pm": None, "Dec 29, 2026, 12pm": datetime(2026, 12, 29, 12),
                                 "Feb 30, 1am": None, "Mar 1, 1am": None, "tomorrow": None}.items():
             self.assertEqual(quota.claude_reset(words, now), expected and expected.timestamp())
 
